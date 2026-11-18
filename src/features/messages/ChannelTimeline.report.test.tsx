@@ -210,6 +210,68 @@ async function openReport(row: HTMLElement) {
   return { user, trigger };
 }
 
+async function menuItems(row: HTMLElement, open: "more" | "context") {
+  const user = userEvent.setup();
+  if (open === "more")
+    await user.click(
+      within(row).getByRole("button", { name: "More message actions" }),
+    );
+  else fireEvent.contextMenu(row);
+  const menu = await screen.findByRole("menu");
+  const names = within(menu)
+    .getAllByRole("menuitem")
+    .map((item) => item.textContent?.trim());
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  return names;
+}
+
+it.each([
+  ["timeline", "more"],
+  ["timeline", "context"],
+  ["thread", "more"],
+  ["thread", "context"],
+] as const)(
+  "offers Report on a peer's message but not the viewer's own in the %s %s menu",
+  async (host, open) => {
+    const root = message(viewer, "c", "Root", 1);
+    const reply = (author: typeof viewer, content: string, at: number) =>
+      message(
+        author,
+        "c",
+        content,
+        at,
+        host === "thread"
+          ? [
+              ["e", root.id, "", "root"],
+              ["e", root.id, "", "reply"],
+            ]
+          : [],
+      );
+    const own = reply(viewer, "Mine", 2);
+    const peer = reply(other, "Theirs", 3);
+    mount(
+      async () => {},
+      own,
+      [root, own, peer],
+      host === "thread" ? root.id : undefined,
+    );
+    const row = (id: string) =>
+      waitFor(() => {
+        const found = document.querySelector<HTMLElement>(
+          `[data-message-id="${id}"]`,
+        );
+        if (!found) throw new Error(`Missing row ${id}`);
+        return found;
+      });
+    const ownItems = await menuItems(await row(own.id), open);
+    expect(ownItems).toContain("Copy message");
+    expect(ownItems).not.toContain("Report");
+    expect(await menuItems(await row(peer.id), open)).toContain("Report");
+    expect(screen.queryByRole("dialog", { name: "Report message" })).toBeNull();
+  },
+);
+
 it("keeps the reporting row mounted through a held submission and its notice, then releases it", async () => {
   let settle!: () => void;
   const publish = vi.fn(
