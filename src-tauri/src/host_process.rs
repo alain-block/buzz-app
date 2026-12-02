@@ -1183,18 +1183,25 @@ pub(crate) async fn spawn_environment<R: tauri::Runtime>(
 }
 
 /// Process `process_id` as the grants of plugin `id` at `revision` declare it.
+/// A managed copy is honored only in a bundled plugin (grants at revision
+/// "bundled" come from Buzz's own catalog), so an installed one can't replace
+/// the copy Buzz runs.
 pub(crate) fn declared_process(
     manager: &buzzodz_plugins::Manager,
     id: &str,
     revision: &str,
     process_id: &str,
 ) -> buzzodz_plugins::Result<HostProcess> {
-    manager
+    let process = manager
         .host_grants(id, revision)?
         .processes
         .into_iter()
         .find(|process| process.id == process_id)
-        .ok_or_else(|| "Process is not declared".into())
+        .ok_or("Process is not declared")?;
+    if process.managed.is_some() && revision != "bundled" {
+        return Err("Only a bundled plugin can run a managed copy".into());
+    }
+    Ok(process)
 }
 
 /// A manifest may place an artifact under the user's home, written `~/…`.

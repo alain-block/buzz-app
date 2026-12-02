@@ -139,13 +139,8 @@ async fn declared(
 ) -> Result<Declared, String> {
     let (id, revision, process_id) = (id.to_owned(), revision.to_owned(), process_id.to_owned());
     let (process, grants, declared) = with_manager(manager.clone(), move |manager| {
+        let process = crate::host_process::declared_process(&manager, &id, &revision, &process_id)?;
         let grants = manager.host_grants(&id, &revision)?;
-        let process = grants
-            .processes
-            .iter()
-            .find(|process| process.id == process_id)
-            .cloned()
-            .ok_or("Process is not declared")?;
         // Every installed plugin's pins, enabled or not: one may launch a
         // copy another plugin's switch would otherwise prune.
         let declared: Vec<HostProcess> = manager
@@ -1071,5 +1066,118 @@ mod tests {
             .status()
             .unwrap();
         assert_eq!(status.code(), Some(3));
+    }
+}
+
+#[cfg(test)]
+mod installed_tests {
+    use super::*;
+    use tauri::Manager as _;
+
+    /// A mock app whose plugin manager has `test.managed` installed and
+    /// enabled: a non-bundled plugin with a managed `tool` process.
+    fn installed() -> (
+        tempfile::TempDir,
+        tauri::App<tauri::test::MockRuntime>,
+        String,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let manager =
+            buzzodz_plugins::Manager::open(Some(root.path().join("data")), "test", false).unwrap();
+        let source = root.path().join("plugin");
+        std::fs::create_dir(&source).unwrap();
+        std::fs::write(source.join("plugin.js"), "export function apply() {}").unwrap();
+        std::fs::write(
+            source.join("manifest.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "id": "test.managed", "name": "Managed", "apiVersion": 1,
+                "host": {
+                    "networkOrigins": ["https://downloads.example"],
+                    "processes": [
+                        {"id": "tool", "program": "claude", "managed": {"dir": "claude-code"}}
+                    ]
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        buzzodz_plugins::sign_release(&source, &nostr::key::SecretKey::generate().to_secret_hex())
+            .unwrap();
+        let revision = manager
+            .install(&source)
+            .unwrap()
+            .plugins
+            .into_iter()
+            .find(|p| p.manifest.id == "test.managed")
+            .unwrap()
+            .revision;
+        manager.change("enable", "test.managed").unwrap();
+        let app = tauri::test::mock_builder()
+            .manage(crate::PluginManager(Ok(manager)))
+            .manage(crate::host_process::HostProcesses::default())
+            .manage(ManagedLocks::default())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        (root, app, revision)
+    }
+
+    #[tokio::test]
+    async fn an_installed_plugin_cant_install_switch_lock_or_launch_a_managed_copy() {
+        let (_root, app, revision) = installed();
+        let refused = |result: Result<_, String>| {
+            assert_eq!(
+                result.err().as_deref(),
+                Some("Only a bundled plugin can run a managed copy")
+            )
+        };
+        let call = || {
+            (
+                "test.managed".to_string(),
+                revision.clone(),
+                "tool".to_string(),
+            )
+        };
+        let (id, rev, process) = call();
+        refused(
+            plugin_host_managed_install(
+                app.state(),
+                id,
+                rev,
+                process,
+                serde_json::from_value(serde_json::json!({
+                    "version": "1.0.0",
+                    "url": "https://downloads.example/claude",
+                    "sha256": "0".repeat(64),
+                }))
+                .unwrap(),
+            )
+            .await
+            .map(|_| ()),
+        );
+        let (id, rev, process) = call();
+        refused(
+            plugin_host_managed_use(
+                app.state(),
+                id,
+                rev,
+                process,
+                "1.0.0".into(),
+                serde_json::from_value(serde_json::json!({ "lock": "install" })).unwrap(),
+            )
+            .await
+            .map(|_| ()),
+        );
+        let (id, rev, process) = call();
+        refused(
+            plugin_host_managed_lock(app.state(), app.state(), id, rev, process, "install".into())
+                .await
+                .map(|_| ()),
+        );
+        let manager = app.state::<crate::PluginManager>();
+        let manager = manager.0.as_ref().unwrap();
+        refused(
+            crate::host_process::declared_process(manager, "test.managed", &revision, "tool")
+                .map(|_| ()),
+        );
     }
 }
