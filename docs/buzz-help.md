@@ -55,7 +55,8 @@ if that desktop app is up and running.
   elsewhere and keep working while that computer is off, but can't open its
   files.
 - **Teams**: saved groups of agents that can be mentioned together and carry instructions.
-- **Groups**: named lists of people in a community, in **Settings → Groups**.
+- **Groups**: named lists of people in a community, on the **Groups** page in
+  the sidebar's **Plugins** card.
   Anyone can make one and becomes its owner. Owners and admins add and remove
   people; everyone in the community can see who's in it. Groups hold people
   only, not agents, and never appear in the channel list. The relay must
@@ -86,7 +87,7 @@ if that desktop app is up and running.
   full. To keep it collapsed like the others, set **Settings → Appearance →
   Your agent’s latest message** to **Collapsed**.
 - **Left Sidebar**: a stack of cards. The **Plugins** card lists **Messages**,
-  **Agents**, **Activity** and any pages plugins add. Then come **Solo**,
+  **Agents**, **Activity**, **Groups** and any pages plugins add. Then come **Solo**,
   **Favorites**, your workspaces (which organize groups of channels/chats/dms),
   **Team** and **Direct messages**, with "new" buttons for creating more of the
   same. Drag a card to move it, or its bottom edge to choose how many rows it
