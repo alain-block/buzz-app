@@ -53,6 +53,7 @@ import {
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { ConversationPresentation } from "../conversation/ConversationPresentation";
 import { MessageRow } from "./MessageRow";
+import { ReportMessageProvider } from "./ReportMessageDialog";
 import { MessageContextMenus } from "./MessageActionBar";
 import { selectMessage } from "./message-selection";
 import { ReplySummary } from "./ReplySummary";
@@ -1905,17 +1906,21 @@ it.each(["peer", "own"] as const)(
       },
     } as unknown as RelaySession;
     renderDom(
-      <MessageManagement session={session} channelId={row.channelId}>
-        <MessageRow
-          row={{ ...row, threadRootId: "a".repeat(64) }}
-          session={session}
-          profile={undefined}
-          media={() => undefined}
-          onOpenLink={() => false}
-          day={false}
-          retry={undefined}
-        />
-      </MessageManagement>,
+      <ToastProvider>
+        <ReportMessageProvider>
+          <MessageManagement session={session} channelId={row.channelId}>
+            <MessageRow
+              row={{ ...row, threadRootId: "a".repeat(64) }}
+              session={session}
+              profile={undefined}
+              media={() => undefined}
+              onOpenLink={() => false}
+              day={false}
+              retry={undefined}
+            />
+          </MessageManagement>
+        </ReportMessageProvider>
+      </ToastProvider>,
     );
     try {
       fireEvent.click(
@@ -3155,7 +3160,7 @@ it.each(["own", "other", "root", "pending", "archived", "read-only"])(
   },
 );
 
-it("dismisses an unsubmitted report when its retained row is suspended", async () => {
+it("keeps a lifted report open across pane suspension and disables Report while open for that message", async () => {
   const report = vi.fn(async () => {});
   const session = {
     messages: { report },
@@ -3169,19 +3174,21 @@ it("dismisses an unsubmitted report when its retained row is suspended", async (
   } as unknown as RelaySession;
   const tree = (active: boolean) => (
     <ToastProvider>
-      <ConversationPresentation value={active}>
-        <div hidden={!active} inert={!active}>
-          <MessageRow
-            row={row}
-            profile={undefined}
-            media={() => undefined}
-            onOpenLink={() => false}
-            day={false}
-            retry={undefined}
-            session={session}
-          />
-        </div>
-      </ConversationPresentation>
+      <ReportMessageProvider>
+        <ConversationPresentation value={active}>
+          <div hidden={!active} inert={!active}>
+            <MessageRow
+              row={row}
+              profile={undefined}
+              media={() => undefined}
+              onOpenLink={() => false}
+              day={false}
+              retry={undefined}
+              session={session}
+            />
+          </div>
+        </ConversationPresentation>
+      </ReportMessageProvider>
     </ToastProvider>
   );
   try {
@@ -3199,12 +3206,25 @@ it("dismisses an unsubmitted report when its retained row is suspended", async (
       await screen.findByRole("dialog", { name: "Report message" }),
     ).toBeInTheDocument();
     fireEvent.change(screen.getByRole("textbox"), {
-      target: { value: "Unsubmitted note" },
+      target: { value: "Draft note" },
     });
+    // Suspending the originating pane leaves the window-level report dialog intact.
     view.rerender(tree(false));
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(
+      screen.getByRole("dialog", { name: "Report message" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toHaveValue("Draft note");
     view.rerender(tree(true));
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    // Reopening the message menu while the dialog is open keeps Report disabled.
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "More message actions",
+        hidden: true,
+      }),
+    );
+    expect(
+      await screen.findByRole("menuitem", { name: "Report", hidden: true }),
+    ).toHaveAttribute("aria-disabled", "true");
     expect(report).not.toHaveBeenCalled();
   } finally {
     cleanup();

@@ -838,7 +838,7 @@ function Timeline({
   const [expandedActivity, setExpandedActivity] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  // Holders are counted per row: a report notice and an image viewer can hold
+  // Holders are counted per row: playing media and an image viewer can hold
   // the same row, and releasing one must not drop the other's pin.
   const [pinnedIds, setPinnedIds] = useState<ReadonlyMap<string, number>>(
     () => new Map(),
@@ -951,6 +951,34 @@ function Timeline({
   const [geometry] = useState(() => geometryFor(queries.channels));
   const [focusedMessageId, setFocusedMessageId] = useState<string>();
   const [focusedActivityId, setFocusedActivityId] = useState<string>();
+  // A portaled row menu unmounts on selection without firing blur on the list;
+  // clear the focus pin once focus lands outside the list and its open menu.
+  useEffect(() => {
+    if (
+      (!focusedMessageId && !focusedActivityId) ||
+      typeof Node === "undefined"
+    )
+      return;
+    const element = scroller.current;
+    const doc = element?.ownerDocument;
+    if (!element || !doc?.addEventListener) return;
+    const clearIfOutside = (target: EventTarget | null) => {
+      if (target instanceof Node && element.contains(target)) return;
+      if (
+        focusedMessageId &&
+        target instanceof Element &&
+        target.closest<HTMLElement>('[role="menu"][data-message-id]')?.dataset
+          .messageId === focusedMessageId
+      )
+        return;
+      setFocusedMessageId(undefined);
+      setFocusedActivityId(undefined);
+    };
+    clearIfOutside(doc.activeElement);
+    const onFocusIn = (event: FocusEvent) => clearIfOutside(event.target);
+    doc.addEventListener("focusin", onFocusIn, true);
+    return () => doc.removeEventListener("focusin", onFocusIn, true);
+  }, [focusedMessageId, focusedActivityId]);
   // Folding, stacking, and cached measurements share the same visibility.
   const foldedActivity = new Set(
     [...hiddenActivity].filter(
@@ -2707,7 +2735,7 @@ function Timeline({
           // to preserve; shifting then can freeze its initial empty range.
           shift={prepend && !!handle.current?.viewportSize}
           bufferSize={1600}
-          // Reflow must not evict the focused control or a row's open report.
+          // Reflow must not evict the focused control or pinned rows.
           keepMounted={keptIndices}
           onResize={() => {
             scheduleFill();

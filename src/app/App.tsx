@@ -31,6 +31,7 @@ import { PluginUpdates } from "./PluginUpdates";
 import { RejectedLinkNotice } from "../features/navigation/RejectedLinkNotice";
 import { ExternalAuthorizationDialog } from "../features/agents/ExternalAuthorizationDialog";
 import { MediaMenuDownloadNotice } from "../features/messages/MediaDownloadAction";
+import { ReportMessageProvider } from "../features/messages/ReportMessageDialog";
 import { CreationReview } from "../bundled/agents/CreationReview";
 import { UpdateReview } from "../bundled/agents/UpdateReview";
 import { TeamUpdateReview } from "../bundled/agents/TeamUpdateReview";
@@ -214,14 +215,16 @@ function ConnectedApp({ services }: { services: AppServices }) {
     >
       <AgentCompletionNotifications services={services} />
       <AgentsContext.Provider value={services.agents}>
-        <PluginUpdates
-          plugins={services.plugins}
-          relay={services.relay}
-          installRequests={services.pluginInstallRequests}
-          navigation={services.navigation}
-        >
-          <ConnectedAppContent services={services} />
-        </PluginUpdates>
+        <ReportMessageProvider relay={services.relay}>
+          <PluginUpdates
+            plugins={services.plugins}
+            relay={services.relay}
+            installRequests={services.pluginInstallRequests}
+            navigation={services.navigation}
+          >
+            <ConnectedAppContent services={services} />
+          </PluginUpdates>
+        </ReportMessageProvider>
       </AgentsContext.Provider>
     </ToastProvider>
   );
