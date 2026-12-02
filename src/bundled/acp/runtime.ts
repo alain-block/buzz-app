@@ -43,6 +43,7 @@ import {
   type Pinned,
   type RouteMatch,
   type ServeMcp,
+  type Settled,
   type Source,
   type Spawn,
   type ToolServer,
@@ -504,8 +505,6 @@ export class AcpRuntime {
       ),
     );
     signal.throwIfAborted();
-    // A new session's first turn is where a harness asks to sign in.
-    const first = !entry.sessions.seen(key);
     // Owed from now until a committed prompt has carried it: a turn that
     // fails, is refused or is stopped leaves it for the next prompt.
     const owed = localOwed(this.storage, agent.key);
@@ -595,6 +594,7 @@ export class AcpRuntime {
     void done
       .then((result) => {
         settled = true;
+        this.signedOut(entry, result);
         if (!sent && notes.length)
           agent.restoreNotes?.(channel, notes, noteRoot);
         // Of the messages one turn answered, only one has its error. A
@@ -606,7 +606,7 @@ export class AcpRuntime {
             event,
             topLevel,
             result.hint ??
-              (first && result.code === AUTH_REQUIRED
+              (result.code === AUTH_REQUIRED
                 ? `Sign in to ${presetOf(entry.config)?.title ?? entry.config.command} on this computer, then send your message again.`
                 : undefined),
           );
@@ -646,7 +646,22 @@ export class AcpRuntime {
       },
     );
     this.notify();
-    return done.finally(() => this.notify());
+    return done
+      .then((result) => {
+        this.signedOut(entry, result);
+        return result;
+      })
+      .finally(() => this.notify());
+  }
+
+  /** Retires the process a turn found signed out, as a launch change does:
+   * the next message starts a fresh one, which reads the new sign-in, while
+   * busy turns finish on the old one. */
+  private signedOut(entry: Entry, { generation }: Settled) {
+    if (!generation || generation !== entry.generation) return;
+    entry.generation = { id: ++this.generations, launch: entry.config };
+    entry.sessions.restart();
+    entry.harness.reap();
   }
 
   /** `text` with plugins' `notes`, then the Buzz tools' end-of-turn note

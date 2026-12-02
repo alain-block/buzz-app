@@ -1252,6 +1252,54 @@ describe("AcpRuntime", () => {
     );
   });
 
+  it("runs the next message on a fresh process after -32000, and lets a busy turn finish on the old one", async () => {
+    const config = await confirmed();
+    const { fake, deliver, sync, workingUntil } = setup({
+      hold: true,
+      promptError: { code: -32000, message: "Sign in first", from: 1 },
+    });
+    sync(config);
+    void deliver(message("1", "@Opal busy"), config).run;
+    await vi.waitFor(() => expect(fake.harnesses[0]?.turns).toHaveLength(1));
+    await deliver(message("2", "@Opal hello"), config).run;
+    await vi.waitFor(() => expect(workingUntil.mock.calls).toHaveLength(2));
+    await workingUntil.mock.calls[1]?.[0];
+    void deliver(message("3", "@Opal again"), config).run;
+    await vi.waitFor(() => expect(fake.harnesses[1]?.turns).toHaveLength(1));
+    expect(fake.harnesses[0]?.killed).toBe(false);
+    fake.harnesses[0]?.turns[0]?.finish();
+    await vi.waitFor(() => expect(fake.harnesses[0]?.killed).toBe(true));
+  });
+
+  it("retires a signed-out process once, however many queued messages it fails", async () => {
+    const config = await confirmed();
+    let open = () => {};
+    const { fake, deliver, sync, workingUntil } = setup({
+      opening: new Promise<void>((resolve) => (open = resolve)),
+      errors: { "session/new": { code: -32000, message: "Sign in first" } },
+    });
+    sync(config);
+    const first = message("1", "@Opal hello");
+    const queued = message("2", "@Opal still there?");
+    queued.tags.push(["e", first.id, "", "root"]);
+    await deliver(first, config).run;
+    await deliver(queued, config).run;
+    open();
+    await vi.waitFor(() => expect(workingUntil.mock.calls).toHaveLength(2));
+    await Promise.all(workingUntil.mock.calls.map((call) => call[0]));
+    // Both failed on the first process, which retired once.
+    expect(fake.harnesses.map((h) => h.sent("session/new").length)).toEqual([
+      2,
+    ]);
+    void deliver(message("3", "@Opal now?"), config).run;
+    await vi.waitFor(() => expect(fake.harnesses).toHaveLength(2));
+    await vi.waitFor(() => expect(workingUntil.mock.calls).toHaveLength(3));
+    await workingUntil.mock.calls[2]?.[0];
+    // Its own -32000 retires the second process in turn.
+    void deliver(message("4", "@Opal and now?"), config).run;
+    await vi.waitFor(() => expect(fake.harnesses).toHaveLength(3));
+  });
+
   it.each([
     [{}, "OpenCode"],
     [{ preset: "opencode", command: "my-acp" }, "my-acp"],

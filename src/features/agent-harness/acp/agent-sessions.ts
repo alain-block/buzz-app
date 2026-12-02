@@ -12,7 +12,13 @@ import type { SessionAction } from "../../agents/service";
 import { offers } from "./options";
 import type { AcpProcess } from "./process";
 import type { AcpSession, Parity, Turn, TurnRoute } from "./session";
-import { codeOf, errorMessage, HintedError } from "./steps";
+import { AUTH_REQUIRED, codeOf, errorMessage, HintedError } from "./steps";
+
+/** `result`, naming `generation` when its process needs signing in again. */
+const signedOut = (result: Settled, generation?: Generation): Settled =>
+  generation && result.code === AUTH_REQUIRED
+    ? { ...result, generation }
+    : result;
 import {
   type ActivityReceipt,
   type BuildPrompt,
@@ -736,16 +742,19 @@ export class AgentSessions<S = unknown> {
             continue;
           }
         }
-        return this.answer(
-          key,
-          live,
-          seen,
-          text,
-          { ...activity, ...(current ? { current } : {}) },
-          turn.model,
-          turn.effort,
-          kept,
-          turn,
+        return signedOut(
+          await this.answer(
+            key,
+            live,
+            seen,
+            text,
+            { ...activity, ...(current ? { current } : {}) },
+            turn.model,
+            turn.effort,
+            kept,
+            turn,
+          ),
+          live.claim?.pinned.generation,
         );
       }
     } finally {
@@ -848,15 +857,18 @@ export class AgentSessions<S = unknown> {
       if (signal?.aborted) return this.late;
       console.warn(`${this.options.label} could not start`, error);
       const code = codeOf(error);
-      return {
-        ok: false,
-        error: `${this.options.label} could not start: ${message(error)}`,
-        ...(code === undefined ? {} : { code }),
-        undelivered: true,
-        ...(error instanceof HintedError ? { hint: error.hint } : {}),
-      };
+      return signedOut(
+        {
+          ok: false,
+          error: `${this.options.label} could not start: ${message(error)}`,
+          ...(code === undefined ? {} : { code }),
+          undelivered: true,
+          ...(error instanceof HintedError ? { hint: error.hint } : {}),
+        },
+        pinned?.generation,
+      );
     }
-    return started.settled ?? this.late;
+    return signedOut(await (started.settled ?? this.late), pinned?.generation);
   }
 
   /** Resolves once each session opening now has taken its message or
@@ -1226,16 +1238,19 @@ export class AgentSessions<S = unknown> {
         signal,
       );
       if (text === undefined || this.disposed) return { ok: true };
-      return await abortable(
-        live.session.send(
-          text,
-          { ...(current ? { current } : {}) },
-          turn.model,
-          turn.effort,
-          kept,
-          turn,
+      return signedOut(
+        await abortable(
+          live.session.send(
+            text,
+            { ...(current ? { current } : {}) },
+            turn.model,
+            turn.effort,
+            kept,
+            turn,
+          ),
+          signal,
         ),
-        signal,
+        pinned?.generation,
       );
     } catch (error) {
       if (signal?.aborted) return { ok: false, error: message(signal.reason) };
@@ -1243,14 +1258,17 @@ export class AgentSessions<S = unknown> {
         `${this.options.label} could not start a one-off session`,
         error,
       );
-      // A pinned session's caller sets its sign-in state from these; an
-      // unpinned (goose) one's result stays as on main.
+      // A pinned session's caller retires a signed-out process from these;
+      // an unpinned (goose) one's result stays as on main.
       const code = this.options.pin ? codeOf(error) : undefined;
-      return {
-        ok: false,
-        error: `${this.options.label} could not start: ${message(error)}`,
-        ...(code === undefined ? {} : { code }),
-      };
+      return signedOut(
+        {
+          ok: false,
+          error: `${this.options.label} could not start: ${message(error)}`,
+          ...(code === undefined ? {} : { code }),
+        },
+        pinned?.generation,
+      );
     } finally {
       this.once.delete(key);
       this.onceLabels.delete(key);

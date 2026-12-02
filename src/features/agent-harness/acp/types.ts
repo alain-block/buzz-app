@@ -38,6 +38,9 @@ export type Settled = Readonly<{
   answered?: true;
   /** The owner's interrupt ended the turn. */
   stopped?: true;
+  /** For a pinned session's `auth_required` (-32000): the generation whose
+   * process said so. */
+  generation?: Generation;
 }>;
 
 /** What a session has been shown: the newest second it covers, and the
