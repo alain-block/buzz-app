@@ -295,9 +295,7 @@ type Active = {
   activity: Map<string, Request>;
   /** Steered input may not have been consumed by the running inference yet. */
   actionAmbiguous?: boolean;
-  /** The first delivery's gateway route revision, channel and thread: a
-   * request steers in only with the same ones, and then runs under the
-   * turn's frozen headers. */
+  /** Gateway compatibility for steering under the turn's frozen headers. */
   gateway?: string | undefined;
 };
 /** A watch or timer turn on an ephemeral thread of its own. Its tools have
@@ -317,6 +315,8 @@ type Once = {
 type Next = {
   request: TextRequest;
   began: Promise<Active | undefined>;
+  active?: Active;
+  steering: Promise<void>;
   begin: (active?: Active) => void;
 };
 type Lane = {
@@ -2745,36 +2745,34 @@ export class CodexRuntime {
       settings.scope === "community" ? laneFor(entry, key, true) : undefined;
     const activeCommunityTurn = communityLane?.active;
     const queuedCommunityTurn = communityLane?.queued.at(-1);
-    const activePluginTurn =
-      communityLane &&
-      !communityLane.voice &&
-      !communityLane.voiceOpening &&
+    const steerableCommunityTurn =
       activeCommunityTurn &&
       !activeCommunityTurn.finished &&
       !activeCommunityTurn.stopped &&
-      activeCommunityTurn.requests[0]?.wake?.type === "plugin" &&
-      activeCommunityTurn.gateway !== undefined
+      !activeCommunityTurn.reply.unaddressed &&
+      !communityLane?.voice &&
+      !communityLane?.voiceOpening
         ? activeCommunityTurn
         : undefined;
-    const incomingGateway = gatewayMark(request.gateway);
-    // A call input can pass work from other conversations. An earlier turn
-    // from this conversation must keep its place ahead of later call inputs.
-    const steerActive =
-      activePluginTurn &&
-      queuedCommunityTurn &&
-      incomingGateway === activePluginTurn.gateway &&
-      communityLane?.queued.every(
-        ({ request }) =>
-          request.conversation.channelId !==
-          activePluginTurn.reply.conversation.channelId,
-      )
-        ? activePluginTurn
-        : undefined;
-    const nextCommunityTurn = steerActive ? undefined : queuedCommunityTurn;
+    // A follow-up can steer across the shared session unless its conversation
+    // already has a turn waiting. Keep that conversation's inputs in order.
+    const nextCommunityTurn = steerableCommunityTurn
+      ? communityLane?.queued
+          .slice()
+          .reverse()
+          .find(
+            ({ request: queued }) =>
+              queued.conversation.channelId ===
+                request.conversation.channelId &&
+              queued.replyRoot === request.replyRoot,
+          )
+      : queuedCommunityTurn;
+    const steerActive = nextCommunityTurn ? undefined : steerableCommunityTurn;
+    const incomingGateway = gatewayMark(request.gateway, !!communityLane);
     const communityTarget =
       nextCommunityTurn?.request ?? activeCommunityTurn?.reply;
     const targetGateway = nextCommunityTurn
-      ? gatewayMark(nextCommunityTurn.request.gateway)
+      ? gatewayMark(nextCommunityTurn.request.gateway, true)
       : activeCommunityTurn?.gateway;
     const targetModel = nextCommunityTurn
       ? nextCommunityTurn.request.model
@@ -2791,8 +2789,8 @@ export class CodexRuntime {
         communityLane.voiceOpening ||
         communityTarget.unaddressed ||
         // Reserve incompatible deliveries immediately so later admissions
-        // can see the actual queue while this call is still running.
-        (activePluginTurn && incomingGateway !== targetGateway) ||
+        // can see the actual queue while the current turn is still running.
+        incomingGateway !== targetGateway ||
         (request.model && request.model !== targetModel) ||
         (request.effort && request.effort !== targetEffort));
     entry.waiting.add(request);
@@ -2855,11 +2853,10 @@ export class CodexRuntime {
                 (request.model && request.model !== active.model) ||
                 (request.effort && request.effort !== active.effort) ||
                 // A steered request runs under the turn's frozen headers,
-                // which name the turn's first message. One routed otherwise,
-                // a gateway delivery into an ordinary turn or the reverse, or
-                // another Buzz thread of a channel-scoped session, runs as its
-                // own turn.
-                gatewayMark(request.gateway) !== active.gateway
+                // which name the turn's first message. A route change, a
+                // change in attribution mode, or another thread in a
+                // channel-scoped session requires its own turn.
+                incomingGateway !== active.gateway
               ) {
                 queue();
                 return;
@@ -2955,9 +2952,14 @@ export class CodexRuntime {
           };
           current.behind++;
           // Startup and history reads stay ordered without holding Agents delivery.
-          const accepted = (steerActive?.steering ?? current.steering)
+          const activeTarget = steerActive ?? nextCommunityTurn?.active;
+          const accepted = (
+            activeTarget?.steering ??
+            nextCommunityTurn?.steering ??
+            current.steering
+          )
             .then(async () => {
-              if (steerActive) return steer(steerActive);
+              if (activeTarget) return steer(activeTarget);
               // Behind a queued turn, a message joins it once it starts, so a
               // backlog clears in one turn rather than one turn per message.
               const active = communityLane
@@ -2965,23 +2967,23 @@ export class CodexRuntime {
                 : await (current.queued.at(-1)?.began ?? current.active);
               if (!active) return queue();
               const steered = steer(active);
-              // The turn ends only once what it may take in is placed.
-              active.steering = Promise.all([
-                active.steering,
-                steered.catch(() => {}),
-              ]).then(() => {});
+              if (!nextCommunityTurn) {
+                active.steering = Promise.all([
+                  active.steering,
+                  steered.catch(() => {}),
+                ]).then(() => {});
+              }
               await steered;
             })
             .finally(() => current.behind--);
           const settled = accepted.catch((error) =>
             console.error("Codex steering failed", error),
           );
-          if (steerActive) steerActive.steering = settled;
+          if (activeTarget) activeTarget.steering = settled;
+          else if (nextCommunityTurn) nextCommunityTurn.steering = settled;
           else current.steering = settled;
-          // A follow-up for the waiting conversation must not hold the
-          // admission slot until that conversation begins.
-          if (communityLane && !(activePluginTurn && nextCommunityTurn))
-            await settled;
+          // Queued follow-ups wait without holding later deliveries.
+          if (communityLane && !nextCommunityTurn) await settled;
           return;
         }
         this.start(request, text, key, lane, entry);
@@ -3481,8 +3483,10 @@ export class CodexRuntime {
     const next: Next = {
       request,
       began: new Promise((resolve) => (began = resolve)),
+      steering: Promise.resolve(),
       begin: (active) => {
         next.begin = () => {};
+        if (active) next.active = active;
         current.queued.splice(current.queued.indexOf(next), 1);
         began(active);
       },
@@ -4427,7 +4431,7 @@ export class CodexRuntime {
       released: new Promise((resolve) => {
         release = resolve;
       }),
-      steering: Promise.resolve(),
+      steering: next?.steering ?? Promise.resolve(),
       reply: request,
       finished: false,
       workspace: lane.voice?.loaded.workspace ?? request.settings.workspace,
@@ -4435,6 +4439,10 @@ export class CodexRuntime {
       tools: new AbortController(),
       requests: [request],
       activity: new Map(),
+      gateway: gatewayMark(
+        request.gateway,
+        request.settings.scope === "community",
+      ),
     };
     void active.ready.catch(() => undefined);
     lane.active = active;
@@ -4572,7 +4580,6 @@ export class CodexRuntime {
       // native turn only once the typed request is about to be sent.
       if (!seat || adopted !== undefined || settings.scope !== "community")
         active.threadId = threadId;
-      active.gateway = gatewayMark(request.gateway);
       notice =
         seat && request.gateway
           ? unattributed(
@@ -5013,16 +5020,19 @@ const dynamicTools = (added: readonly AddedTool[]) => [
   },
 ];
 const EMPTY: readonly SessionView[] = Object.freeze([]);
-/** A gateway delivery's route revision, channel and thread, which a steered
- * request must share with its turn. Its message may differ: the turn's
- * headers keep naming the first. */
-const gatewayMark = (gateway: CodexGateway | undefined) =>
+/** Community-scoped turns share a gateway route across conversations.
+ * Their headers still identify the input that opened the turn. */
+const gatewayMark = (gateway: CodexGateway | undefined, community: boolean) =>
   gateway &&
-  JSON.stringify([
-    gateway.route.revision,
-    gateway.turn.channel_id,
-    gateway.turn.thread_id,
-  ]);
+  JSON.stringify(
+    community
+      ? [gateway.route.revision]
+      : [
+          gateway.route.revision,
+          gateway.turn.channel_id,
+          gateway.turn.thread_id,
+        ],
+  );
 /** The Buzz session that continues `saved` for `route`: a new one where there
  * is none, or it can't continue (unreadable, or minted for another owner,
  * agent or community), so attribution never stops a conversation. */
