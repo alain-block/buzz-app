@@ -131,6 +131,30 @@ it("lists, finds the first prompt and pages a project as find, grep and dd did",
   ).toMatch(/^\d+ s\.jsonl\n$/);
 });
 
+it("reads only the first page of a long session when its match is early, and finds one across pages", async () => {
+  const prompt = String.raw`{"message":"Session scope: thread\n"}`;
+  const filler = `${"x".repeat(100_000)}\n`;
+  const home = disk({
+    "early.jsonl": `${prompt}\n${filler.repeat(40)}`,
+    "late.jsonl": `${filler.repeat(3)}${prompt}\n`,
+  });
+  const base = fsHost(home);
+  const readFilePage = vi.fn(base.readFilePage);
+  const spawn = withNative(async () => started, { ...base, readFilePage });
+  const cwd = "~/.claude/projects/p";
+  expect(
+    (await output(spawn, "starts", { cwd, args: ["early.jsonl"] })).stdout,
+  ).toBe("early.jsonl:Session scope: thread\n");
+  expect(readFilePage.mock.calls.map(([, start, end]) => [start, end])).toEqual(
+    [[0, 64 * 1024]],
+  );
+  readFilePage.mockClear();
+  expect(
+    (await output(spawn, "starts", { cwd, args: ["late.jsonl"] })).stdout,
+  ).toBe("late.jsonl:Session scope: thread\n");
+  expect(readFilePage.mock.calls.length).toBeGreaterThan(1);
+});
+
 it("lists nothing, without creating it, for a workspace with no project folder yet", async () => {
   const home = disk();
   const spawn = withNative(async () => started, fsHost(home));

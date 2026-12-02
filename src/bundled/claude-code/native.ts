@@ -86,13 +86,15 @@ async function uname(host: NativeHost) {
 }
 
 /** The first line of `path` with a match, and its matches, as
- * `grep -m1 -o` found them; read forward a page at a time. */
+ * `grep -m1 -o` found them; read forward from 64 KiB pages that double up to
+ * 32 MiB, so an early match reads little of a long file. */
 async function firstStart(host: NativeHost, path: string) {
   let rest = "";
   const decoder = new TextDecoder();
-  for (let start = 0; ; start += 32 * MIB) {
-    const { bytes } = await host.readFilePage(path, start, start + 32 * MIB);
-    const last = bytes.length < 32 * MIB;
+  for (let start = 0, page = 64 * 1024; ; page = Math.min(page * 2, 32 * MIB)) {
+    const { bytes } = await host.readFilePage(path, start, start + page);
+    start += bytes.length;
+    const last = bytes.length < page;
     const lines = (rest + decoder.decode(bytes, { stream: !last })).split("\n");
     rest = last ? "" : (lines.pop() ?? "");
     for (const line of lines) {
