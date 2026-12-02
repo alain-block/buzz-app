@@ -352,25 +352,27 @@ export function createChannelWrites(
   function startRoster(id: string, author: string) {
     const held: RosterRead = {};
     rosterReads.set(id, held);
-    const running = (async () =>
-      reader.read(
-        [
-          {
-            kinds: [39002],
-            authors: [author],
-            "#d": [id],
-            limit: 1,
-            consistency: "strong",
-          },
-        ],
-        { signal, fresh: true, priority: "foreground" },
-      ))();
+    const running = readRoster(id, author, signal);
     const ended = () => {
       if (held.next) held.next.settle(startRoster(id, author));
       else rosterReads.delete(id);
     };
     running.then(ended, ended);
     return running;
+  }
+  async function readRoster(id: string, author: string, signal: AbortSignal) {
+    return reader.read(
+      [
+        {
+          kinds: [39002],
+          authors: [author],
+          "#d": [id],
+          limit: 1,
+          consistency: "strong",
+        },
+      ],
+      { signal, fresh: true, priority: "foreground" },
+    );
   }
   // These callers have not entered the relay reader, so its invalidation
   // cannot reach them. Retire them with the reads already in the reader.
@@ -380,13 +382,17 @@ export function createChannelWrites(
       delete held.next;
     }
   }
-  async function refreshMembership(id: string) {
+  async function refreshMembership(id: string, writeSignal?: AbortSignal) {
     if (signal.aborted || (!outbox?.supports(9007) && !outbox?.supports(9000)))
       throw new Error("Channel membership is unavailable.");
     if (!relayAuthor) throw new Error("Channel membership is unavailable.");
     // A chat this device is starting has no roster until its create lands.
     await starts.get(id);
-    const events = await strongRoster(id, relayAuthor);
+    // A write already spends its delivery deadline here. Start its fresh read
+    // immediately so it cannot spend that deadline waiting for a prior read.
+    const events = await (writeSignal
+      ? readRoster(id, relayAuthor, AbortSignal.any([signal, writeSignal]))
+      : strongRoster(id, relayAuthor));
     const channel =
       channels.list().channels.find((item) => item.id === id) ??
       channels.get?.(id);

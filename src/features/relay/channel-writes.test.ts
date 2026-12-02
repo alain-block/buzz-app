@@ -19,6 +19,7 @@ import { acceptPublish } from "./transport";
 import { canAddMembers } from "../channel-members/members";
 import type { ReadFilter, RelayEvent } from "./events";
 import type { LiveCallbacks } from "./live";
+import { matchesEvent } from "./projection";
 import type { RelayReader } from "./reader";
 const event = message(keypair(), "chat", "Work", 1);
 
@@ -1953,7 +1954,71 @@ describe("strong roster reads", () => {
     expect(log).toEqual(["call A", "read 1", "call B", "call C", "read 2"]);
   });
 
-  it.each(["cache clear", "live disconnect"] as const)(
+  it("publishes a Canvas write before its deadline while another roster read is pending", async () => {
+    const key = keypair();
+    const current = roster(relay, id, [key.pubkey]);
+    const events = [metadata(relay, id, "Channel"), current];
+    const publish = vi.fn(async (_event: RelayEvent) => {});
+    const owner = createRelaySession(
+      {
+        viewer: key.pubkey,
+        relayAuthor: relay.pubkey,
+        media: () => undefined,
+        query: async (filters) =>
+          filters.some(
+            (filter) =>
+              filter.consistency === "strong" &&
+              filter.kinds?.includes(39002) &&
+              filter["#d"]?.includes(id),
+          )
+            ? new Promise<RelayEvent[]>((resolve) => {
+                setTimeout(() => resolve([current]), 6_000);
+              })
+            : events.filter((event) =>
+                filters.some((filter) => matchesEvent(event, filter)),
+              ),
+        writer: {
+          kinds: [9007, 40100],
+          sign: async (template) => signed(key, template),
+          publish,
+        },
+      },
+      { outboxStorage: { load: () => [], save() {} } },
+    );
+    try {
+      const { channels, channelWrites, outbox } = owner.session;
+      assert(outbox);
+      channels.ensureList();
+      await vi.waitFor(() => expect(channels.list().status).toBe("ready"));
+      await outbox.ready();
+
+      vi.useFakeTimers();
+      const initial = channelWrites.refreshMembership(id);
+      void initial.catch(() => {});
+      await vi.advanceTimersByTimeAsync(500);
+      const eventId = outbox.send({
+        kind: 40100,
+        content: "Updated notes",
+        tags: [
+          ["h", id],
+          ["expected-revision", "none"],
+        ],
+      });
+      // Either read fits on its own. Waiting for the first one before starting
+      // the Canvas read would use more than the 10-second delivery deadline.
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(publish).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: eventId, content: "Updated notes" }),
+        expect.any(AbortSignal),
+      );
+      await expect(initial).resolves.toMatchObject({ id });
+    } finally {
+      owner.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["cache clear", "live disconnect", "access revocation", "dispose"])(
     "cancels running and queued roster reads on %s",
     async (reset) => {
       const key = keypair();
@@ -1981,6 +2046,7 @@ describe("strong roster reads", () => {
       try {
         assert(live);
         live.state({ status: "connected", routes: [] });
+        live.receive([roster(relay, id, [key.pubkey], 10)]);
         const initial = owner.session.channelWrites.refreshMembership(id);
         const initialCancelled = expect(initial).rejects.toMatchObject({
           name: "AbortError",
@@ -1992,8 +2058,20 @@ describe("strong roster reads", () => {
         });
         await flush();
         expect(exactReads()).toHaveLength(1);
-        if (reset === "cache clear") await owner.clearCache();
-        else live.state({ status: "retrying", routes: [] });
+        switch (reset) {
+          case "cache clear":
+            await owner.clearCache();
+            break;
+          case "live disconnect":
+            live.state({ status: "retrying", routes: [] });
+            break;
+          case "access revocation":
+            live.receive([roster(relay, id, [], 11)]);
+            break;
+          case "dispose":
+            owner.dispose();
+            break;
+        }
         await flush();
         expect(exactReads()).toHaveLength(1);
         expect(exactReads()[0]?.signal?.aborted).toBe(true);
