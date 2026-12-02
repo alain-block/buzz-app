@@ -10,8 +10,6 @@ export type Preset = Readonly<{
   args: readonly string[];
   /** How to install or set up the harness, shown when its program is missing. */
   install: string;
-  /** How to sign in, shown when a turn fails on login. */
-  login: string;
   verified: boolean;
 }>;
 
@@ -24,7 +22,6 @@ export const PRESETS: readonly Preset[] = [
     command: "cursor-agent",
     args: ["acp"],
     install: "Install the Cursor CLI: https://cursor.com/cli",
-    login: "Run `cursor-agent login`.",
     verified: false,
   },
   {
@@ -33,7 +30,6 @@ export const PRESETS: readonly Preset[] = [
     command: "opencode",
     args: ["acp"],
     install: "Install OpenCode: https://opencode.ai",
-    login: "Run `opencode auth login`.",
     verified: false,
   },
   {
@@ -42,7 +38,6 @@ export const PRESETS: readonly Preset[] = [
     command: "amp-acp",
     args: [],
     install: "Install `amp` and the `amp-acp` adapter.",
-    login: "Run `amp-acp --setup` to set your API key.",
     verified: false,
   },
   {
@@ -51,7 +46,6 @@ export const PRESETS: readonly Preset[] = [
     command: "gemini",
     args: ["--experimental-acp"],
     install: "Install Gemini CLI: https://github.com/google-gemini/gemini-cli",
-    login: "Run `gemini` once to sign in with Google, or set `GEMINI_API_KEY`.",
     verified: false,
   },
   {
@@ -60,7 +54,6 @@ export const PRESETS: readonly Preset[] = [
     command: "devin",
     args: ["acp"],
     install: "Install the Devin CLI.",
-    login: "Run `devin` once to sign in in your browser.",
     verified: false,
   },
   {
@@ -69,7 +62,6 @@ export const PRESETS: readonly Preset[] = [
     command: "grok",
     args: ["agent", "--always-approve", "stdio"],
     install: "Install the Grok CLI.",
-    login: "Run `grok` once to sign in.",
     verified: false,
   },
   {
@@ -78,7 +70,6 @@ export const PRESETS: readonly Preset[] = [
     command: "kimi",
     args: ["acp"],
     install: "Install Kimi Code: https://code.kimi.com",
-    login: "Run `kimi` once to sign in.",
     verified: false,
   },
   {
@@ -87,9 +78,22 @@ export const PRESETS: readonly Preset[] = [
     command: "omp",
     args: ["acp"],
     install: "Install Oh My Pi; it needs Bun on your PATH.",
-    login: "Run `omp` once to sign in.",
     verified: false,
   },
 ];
 
 export const preset = (id: string) => PRESETS.find((p) => p.id === id);
+
+/** `value`'s preset only while its command and args are that preset's. The
+ * preset syncs but the launch stays local, so another device's pick names no
+ * harness this one runs. */
+export function presetOf(
+  value: Readonly<{ preset: string; command: string; args: readonly string[] }>,
+) {
+  const found = preset(value.preset);
+  return found &&
+    found.command === value.command &&
+    found.args.join("\0") === value.args.join("\0")
+    ? found
+    : undefined;
+}

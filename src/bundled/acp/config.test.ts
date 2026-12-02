@@ -24,6 +24,7 @@ const base: Config = {
 describe("problems", () => {
   it("accepts a complete launch", () => {
     expect(problems(base)).toEqual([]);
+    expect(problems({ ...base, command: "/opt/My Harness/acp" })).toEqual([]);
   });
 
   it.each([
@@ -31,6 +32,7 @@ describe("problems", () => {
     ["  ", "Enter the command"],
     ["-i", "can't start with `-`"],
     ["FOO=bar", "can't contain `=`"],
+    ["npx foo-acp", "Put arguments under Arguments"],
   ])("rejects the command %j", (command, message) => {
     expect(problems({ ...base, command })[0]).toContain(message);
   });

@@ -1,5 +1,4 @@
 // What a harness's session updates show, and how its requests are answered.
-import type { AuthMethod } from "./types";
 
 const STEP_KEYS = [
   "description",
@@ -60,14 +59,18 @@ export function stepLabel(
   }
 }
 
-/** The option that allows the call, preferring one that keeps allowing. */
-export function allow(params: Record<string, unknown>) {
+/** The option that allows the call, preferring one that keeps allowing
+ * unless `once`. */
+export function allow(params: Record<string, unknown>, once = false) {
   const options = Array.isArray(params.options)
     ? (params.options as { optionId?: unknown; kind?: unknown }[])
     : [];
+  const [first, second] = once
+    ? ["allow_once", "allow_always"]
+    : ["allow_always", "allow_once"];
   const option =
-    options.find((item) => item.kind === "allow_always") ??
-    options.find((item) => item.kind === "allow_once");
+    options.find((item) => item.kind === first) ??
+    options.find((item) => item.kind === second);
   return option && typeof option.optionId === "string"
     ? { outcome: "selected", optionId: option.optionId }
     : { outcome: "cancelled" };
@@ -87,13 +90,6 @@ export class HintedError extends Error {
 
 /** ACP's error code for a harness that needs its user to sign in. */
 export const AUTH_REQUIRED = -32000;
-
-/** The sign-in methods an `auth_required` error from `session/new` carries. */
-export function authMethodsOf(error: unknown): readonly AuthMethod[] {
-  return (
-    (error as { authMethods?: readonly AuthMethod[] } | null)?.authMethods ?? []
-  );
-}
 
 export function codeOf(error: unknown) {
   const code = (error as { code?: unknown } | null)?.code;

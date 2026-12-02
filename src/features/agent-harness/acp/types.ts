@@ -38,15 +38,6 @@ export type Settled = Readonly<{
   answered?: true;
   /** The owner's interrupt ended the turn. */
   stopped?: true;
-  /** For `auth_required` (-32000): the sign-in methods `initialize`
-   * advertised, as text from the harness. Never run. */
-  authMethods?: readonly AuthMethod[];
-}>;
-
-export type AuthMethod = Readonly<{
-  id: string;
-  name: string;
-  description?: string;
 }>;
 
 /** What a session has been shown: the newest second it covers, and the
@@ -212,6 +203,9 @@ export type AcpHooks = Readonly<{
    * 126 or 127 before `initialize` answers as `missing`: for a program the
    * owner launches through `env`. */
   diagnoseStartup?: boolean;
+  /** Answers a permission prompt with `allow_once` when offered, so the
+   * harness remembers no grant for its runs outside Buzz. */
+  allowOnce?: boolean;
   /** Its environment, under the launch's own. The Buzz identity is always
    * removed, whatever either says. */
   env: Readonly<Record<string, string | null>>;

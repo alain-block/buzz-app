@@ -1252,37 +1252,20 @@ describe("AcpRuntime", () => {
     );
   });
 
-  it("sets and clears the sign-in state from a standalone turn", async () => {
-    const config = await confirmed();
-    const harness: Parameters<typeof setup>[0] & {
-      promptError?: { code: number; message: string };
-    } = {
-      authMethods: [{ id: "login", name: "Log in" }],
+  it.each([
+    [{}, "OpenCode"],
+    [{ preset: "opencode", command: "my-acp" }, "my-acp"],
+  ])("asks to sign in to the harness it runs (%j)", async (value, name) => {
+    const config = await confirmed(value);
+    const { runtime, deliver, sync, published, workingUntil } = setup({
       promptError: { code: -32000, message: "Sign in first" },
-    };
-    const { runtime, sync } = setup(harness);
+    });
     sync(config);
-    const once = (key: string) =>
-      runtime.runOnce({
-        delivery: {
-          agent: {
-            key: self,
-            pubkey: self,
-            name: "Opal",
-            owner: alice,
-            relay: "wss://acp.example",
-          },
-          config,
-        } as unknown as Delivery,
-        key,
-        signal: new AbortController().signal,
-        prompt: async () => "wake",
-      });
-    expect(await once("timer")).toMatchObject({ ok: false });
-    expect(runtime.signIn(self)).toEqual({ methods: [{ name: "Log in" }] });
-    delete harness.promptError;
-    expect(await once("timer 2")).toMatchObject({ ok: true });
-    expect(runtime.signIn(self)).toBeUndefined();
+    await deliver(message("1", "@Opal hello"), config).run;
+    await reported(runtime, workingUntil);
+    expect(published[0]?.content).toBe(
+      `${FAILED} Sign in to ${name} on this computer, then send your message again.`,
+    );
   });
 
   it("keeps a failed turn's error in its activity, out of the channel", async () => {

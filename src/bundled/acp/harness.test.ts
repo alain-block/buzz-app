@@ -174,15 +174,4 @@ describe("HarnessProcess", () => {
     cancelled.harnesses[0]?.exit();
     await stopping;
   });
-
-  it("restarts the current process within its tries", async () => {
-    const fake = fakeHarness();
-    const g = { id: 1, launch: await confirmed() };
-    const harness = new HarnessProcess(fake.spawn, fake.serve, () => g);
-    await harness.get();
-    await expect(harness.restart({ backoffMs: 1 })).resolves.toEqual({
-      ok: true,
-    });
-    expect(fake.harnesses).toHaveLength(2);
-  });
 });

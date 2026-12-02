@@ -13,43 +13,39 @@ import type {
   Generation,
   OptionState,
   ServeMcp,
-  Settled,
   Spawn,
 } from "../../features/agent-harness/acp/types";
-import { config, type Launch, launch, UNCONFIRMED } from "./config";
-import { preset } from "./presets";
+import { type Config, config, launch, UNCONFIRMED } from "./config";
+import { presetOf } from "./presets";
 
 /** How long Check waits for the harness to exit once it has answered. */
 const CHECK_STOP_MS = 5_000;
 /** How long Check waits for the harness to list its models. */
 const PROBE_MS = 20_000;
-/** Recheck's bounds: one deadline over every try, and a doubling backoff. */
-const RESTART_DEADLINE_MS = 30_000;
-const RESTART_TRIES = 3;
-const RESTART_BACKOFF_MS = 1_000;
 
 export const READY =
   "Ready to start. Sign-in problems show up on the first turn.";
 
 /** The error for a launch whose program can't be found, with its install
  * hint. */
-export const missing = (presetId: string, command: string) =>
-  `${command} wasn't found or couldn't run. ${
-    preset(presetId)?.install ?? "Check it's installed and on your PATH."
+export const missing = (value: Config) =>
+  `${value.command} wasn't found or couldn't run. ${
+    presetOf(value)?.install ?? "Check it's installed and on your PATH."
   }`;
 
 /** The client's hooks for one launch: errors name the preset, and a missing
  * program shows its install hint. */
-export function hooks(presetId: string, { command }: Launch): AcpHooks {
+export function hooks(value: Config): AcpHooks {
   return {
-    label: preset(presetId)?.title ?? command,
+    label: presetOf(value)?.title ?? value.command,
     program: "harness",
-    missing: missing(presetId, command),
+    missing: missing(value),
     missingHint:
-      preset(presetId)?.install ??
+      presetOf(value)?.install ??
       "Check the harness is installed and on your PATH.",
     env: {},
     diagnoseStartup: true,
+    allowOnce: true,
   };
 }
 
@@ -74,7 +70,7 @@ export async function start(
       ? new HintedError(UNCONFIRMED, UNCONFIRMED)
       : new Error(found.error);
   const { command, args, env, workspace } = found.launch;
-  return AcpProcess.start(spawn, hooks(snapshot.preset, found.launch), {
+  return AcpProcess.start(spawn, hooks(snapshot), {
     cwd: workspace,
     args: [command, ...args],
     env,
@@ -100,7 +96,6 @@ export class HarnessProcess {
   /** Every started process until it exits, whatever its slot: one being
    * reaped, restarted or cancelled mid-start still runs until then. */
   private readonly running = new Set<AcpProcess>();
-  private restarting: Promise<Settled> | undefined;
   private stopped = false;
   constructor(
     private readonly spawn: Spawn,
@@ -175,77 +170,6 @@ export class HarnessProcess {
       }
   }
 
-  /** Stops the current generation's process and starts its launch again, read
-   * afresh, within `tries` and `deadlineMs`. One restart runs at a time; a
-   * second call joins it. */
-  restart(
-    o: Readonly<{
-      signal?: AbortSignal;
-      deadlineMs?: number;
-      tries?: number;
-      backoffMs?: number;
-    }> = {},
-  ): Promise<Settled> {
-    this.restarting ??= this.restartOnce(o).finally(() => {
-      this.restarting = undefined;
-    });
-    return this.restarting;
-  }
-  private async restartOnce({
-    signal,
-    deadlineMs = RESTART_DEADLINE_MS,
-    tries = RESTART_TRIES,
-    backoffMs = RESTART_BACKOFF_MS,
-  }: Readonly<{
-    signal?: AbortSignal;
-    deadlineMs?: number;
-    tries?: number;
-    backoffMs?: number;
-  }>): Promise<Settled> {
-    const g = this.current();
-    const old = this.slots.get(g.id);
-    if (old) {
-      const ready = old.ready;
-      old.ready = undefined;
-      old.starting?.abort(new Error("The harness is restarting"));
-      old.starting = undefined;
-      await ready
-        ?.then((acp) => acp.stop(CHECK_STOP_MS))
-        .catch(() => undefined);
-    }
-    const bound = AbortSignal.any([
-      ...(signal ? [signal] : []),
-      AbortSignal.timeout(deadlineMs),
-      this.disposed.signal,
-    ]);
-    let last: unknown = new Error("The harness didn't restart");
-    for (let attempt = 0; attempt < tries; attempt++) {
-      if (bound.aborted) break;
-      if (attempt > 0)
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, backoffMs * 2 ** (attempt - 1));
-          bound.addEventListener("abort", () => {
-            clearTimeout(timer);
-            resolve();
-          });
-        });
-      if (bound.aborted) break;
-      const ready = this.get();
-      const slot = this.slots.get(this.current().id);
-      const cancel = () => slot?.starting?.abort(bound.reason);
-      bound.addEventListener("abort", cancel);
-      try {
-        await ready;
-        return { ok: true };
-      } catch (error) {
-        last = error;
-      } finally {
-        bound.removeEventListener("abort", cancel);
-      }
-    }
-    if (bound.aborted) last = bound.reason ?? last;
-    return { ok: false, error: errorMessage(last) };
-  }
   private readonly disposed = new AbortController();
 
   /** Stops every process, failing every session in them; a start in progress

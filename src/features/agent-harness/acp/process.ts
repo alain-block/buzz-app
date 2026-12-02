@@ -12,16 +12,9 @@ import type {
 } from "../../host/service";
 import { optionState } from "./options";
 import { AcpSession, type ConfigOptions } from "./session";
-import {
-  allow,
-  AUTH_REQUIRED,
-  codeOf,
-  errorMessage,
-  HintedError,
-} from "./steps";
+import { allow, errorMessage, HintedError } from "./steps";
 import type {
   AcpHooks,
-  AuthMethod,
   Choice,
   McpServer,
   PlatformTools,
@@ -139,7 +132,6 @@ export class AcpProcess {
   private alive = true;
   private code: number | null | undefined;
   private capabilities: Readonly<Record<string, unknown>> = {};
-  private methods: readonly AuthMethod[] = [];
   /** Updates for sessions read here without being opened: a transcript. */
   private readonly listeners = new Map<
     string,
@@ -256,11 +248,9 @@ export class AcpProcess {
         agentCapabilities?: Record<string, unknown> & {
           mcpCapabilities?: { http?: boolean };
         };
-        authMethods?: unknown;
       };
       signal?.throwIfAborted();
       acp.capabilities = init.agentCapabilities ?? {};
-      acp.methods = authMethods(init.authMethods);
       if (init.agentCapabilities?.mcpCapabilities?.http !== true)
         throw new Error(
           `This ${hooks.label} cannot reach Buzz tools (no HTTP MCP support)`,
@@ -292,10 +282,6 @@ export class AcpProcess {
   /** The `agentCapabilities` the harness answered `initialize` with. */
   get agentCapabilities() {
     return this.capabilities;
-  }
-  /** The sign-in methods `initialize` advertised, as the harness wrote them. */
-  get authMethods() {
-    return this.methods;
   }
   /** Whether `initialize` advertised `sessionCapabilities[name]`. */
   advertises(name: string) {
@@ -461,10 +447,7 @@ export class AcpProcess {
         )) as ConfigOptions & { sessionId: string });
     } catch (error) {
       void server?.close();
-      // Signing in is offered with what `initialize` advertised.
-      throw codeOf(error) === AUTH_REQUIRED
-        ? Object.assign(error as Error, { authMethods: this.methods })
-        : error;
+      throw error;
     }
     session = new AcpSession(
       this,
@@ -704,7 +687,11 @@ export class AcpProcess {
   ) {
     let reply: Wire;
     if (method === "session/request_permission")
-      reply = { jsonrpc: "2.0", id, result: { outcome: allow(params) } };
+      reply = {
+        jsonrpc: "2.0",
+        id,
+        result: { outcome: allow(params, this.hooks.allowOnce) },
+      };
     else
       reply = {
         jsonrpc: "2.0",
@@ -758,15 +745,3 @@ export class AcpProcess {
 /** The missing program's error, with its hint when the hooks give one. */
 const missingError = ({ missing, missingHint }: AcpHooks) =>
   missingHint ? new HintedError(missing, missingHint) : new Error(missing);
-
-/** `initialize`'s `authMethods`: only their ids, names and descriptions. */
-function authMethods(raw: unknown): AuthMethod[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((entry) => {
-    const { id, name, description } = (entry ?? {}) as Record<string, unknown>;
-    if (typeof id !== "string" || typeof name !== "string") return [];
-    return [
-      { id, name, ...(typeof description === "string" ? { description } : {}) },
-    ];
-  });
-}

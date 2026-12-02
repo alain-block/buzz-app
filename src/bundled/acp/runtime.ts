@@ -43,7 +43,6 @@ import {
   type Pinned,
   type RouteMatch,
   type ServeMcp,
-  type Settled,
   type Source,
   type Spawn,
   type ToolServer,
@@ -103,9 +102,9 @@ import { type Config, config } from "./config";
 import { AUTH_REQUIRED } from "../../features/agent-harness/acp/steps";
 import { HarnessProcess, start } from "./harness";
 import { launchKey, type ModelCache } from "./models";
-import { preset } from "./presets";
+import { presetOf } from "./presets";
 import { localOwed, localSessions } from "./sessions";
-import type { Conversation, SignIn } from "./tabs";
+import type { Conversation } from "./tabs";
 
 const CONVERSATION_READ_TIMEOUT_MS = 4_000;
 const CHAT = [9, 40002];
@@ -120,22 +119,6 @@ const FAILED = "⚠️ I couldn't finish that. Details are in my activity.";
  * launch generation. */
 const launchOf = ({ command, args, env, workspace, approval }: Config) =>
   JSON.stringify([command, args, env, workspace, approval]);
-
-/** Sets or clears `entry`'s sign-in state from the `result` of a turn
- * delivered on launch `generation`; an older launch's says nothing of it. */
-function signedIn(entry: Entry, generation: Generation, result: Settled) {
-  if (generation !== entry.generation) return;
-  // A stopped or undelivered turn proves nothing about signing in.
-  if (result.ok && !result.stopped && !result.undelivered)
-    entry.signIn = undefined;
-  else if (result.code === AUTH_REQUIRED)
-    entry.signIn = {
-      methods: (result.authMethods ?? []).map(({ name, description }) => ({
-        name,
-        ...(description ? { description } : {}),
-      })),
-    };
-}
 
 /** What a live session pins when it opens, and runs on until it closes. */
 type Snap = Readonly<{
@@ -191,9 +174,6 @@ type Entry = {
   generation: Generation;
   /** The agent's saved conversations on this device. */
   store: ReturnType<typeof localSessions>;
-  /** The sign-in its last failed turn asked for, until a turn succeeds or
-   * Recheck restarts the harness. */
-  signIn?: SignIn | undefined;
   /** Whether its harness replays sessions, once a transcript read found out. */
   replays?: boolean;
   /** The agent's own harness, running its confirmed launch. */
@@ -535,7 +515,6 @@ export class AcpRuntime {
         ...owed.get(key).filter((id) => id !== event.id),
         event.id,
       ]);
-    const { generation } = entry;
     // Plugins' notes and instructions are keyed by the session's own
     // conversation: a channel-scoped one's is the whole channel.
     const noteRoot = key === channel ? undefined : context.root;
@@ -618,7 +597,6 @@ export class AcpRuntime {
         settled = true;
         if (!sent && notes.length)
           agent.restoreNotes?.(channel, notes, noteRoot);
-        signedIn(entry, generation, result);
         // Of the messages one turn answered, only one has its error. A
         // delivery cancelled by its own signal says nothing; it stays owed.
         if (result.error !== undefined && !signal.aborted)
@@ -629,7 +607,7 @@ export class AcpRuntime {
             topLevel,
             result.hint ??
               (first && result.code === AUTH_REQUIRED
-                ? preset(entry.config.preset)?.login
+                ? `Sign in to ${presetOf(entry.config)?.title ?? entry.config.command} on this computer, then send your message again.`
                 : undefined),
           );
       })
@@ -651,7 +629,6 @@ export class AcpRuntime {
     entry.handle = agent;
     entry.team = team ?? "";
     entry.syncedModel = !!delivery.synced?.model;
-    const { generation } = entry;
     const done = entry.sessions.runOnce(
       key,
       async (pinned) => {
@@ -669,12 +646,7 @@ export class AcpRuntime {
       },
     );
     this.notify();
-    return done
-      .then((result) => {
-        signedIn(entry, generation, result);
-        return result;
-      })
-      .finally(() => this.notify());
+    return done.finally(() => this.notify());
   }
 
   /** `text` with plugins' `notes`, then the Buzz tools' end-of-turn note
@@ -1067,22 +1039,6 @@ export class AcpRuntime {
     entry.sessions = new AgentSessions<Snap>(options);
     this.agents.set(agent, entry);
     return entry;
-  }
-
-  /** Whether the agent's last turn asked its owner to sign in. */
-  signIn(agent: AgentKey) {
-    return this.agents.get(agent)?.signIn;
-  }
-
-  /** Restarts the agent's harness after its owner signed in; the error, if
-   * it still can't start. */
-  async recheck(agent: AgentKey): Promise<string | undefined> {
-    const entry = this.agents.get(agent);
-    if (!entry) return "This agent isn't running.";
-    const result = await entry.sessions.reconnect();
-    if (result.ok) entry.signIn = undefined;
-    this.notify();
-    return result.ok ? undefined : (result.error ?? "The harness didn't start");
   }
 
   /** The agent's conversations on this device, most recent first, with the

@@ -1,3 +1,4 @@
+import { allow } from "./steps";
 // The shared ACP client driving a plain-ACP harness, one without hooks.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -1488,21 +1489,6 @@ describe("a reopened session's options", () => {
   );
 });
 
-describe("reconnecting after sign-in", () => {
-  it("fails live sessions, keeps their records, and restarts the process", async () => {
-    const harness = fakeHarness();
-    const restart = vi.fn(async () => ({ ok: true }) as const);
-    const { sessions, writes } = pinnedSessions(harness, { restart });
-    await sessions.deliver("chat", "a", 1, { build: build(1) });
-    expect(await sessions.reconnect()).toEqual({ ok: true });
-    expect(restart).toHaveBeenCalledOnce();
-    // Called on the process, which a restart reads its own state from.
-    expect(restart.mock.contexts[0]).toBeDefined();
-    expect(writes).toEqual(["advance chat session-1 1"]);
-    sessions.dispose();
-  });
-});
-
 describe("reading a transcript", () => {
   it("replays a saved session into turns, giving threadOf only the prompt's start", async () => {
     const long = `thread:t1 ${"x".repeat(10_000)}`;
@@ -2599,4 +2585,15 @@ describe("saved sessions under holds", () => {
     await sessions.reset("chat", "compact", forwarded);
     expect(forwarded).toHaveBeenCalledTimes(2);
   });
+});
+
+it("allows a permission prompt once when asked to, else always", () => {
+  const always = { optionId: "a", kind: "allow_always" };
+  const options = [always, { optionId: "o", kind: "allow_once" }];
+  expect(allow({ options }, true)).toEqual({
+    outcome: "selected",
+    optionId: "o",
+  });
+  expect(allow({ options })).toEqual({ outcome: "selected", optionId: "a" });
+  expect(allow({ options: [always] }, true)).toMatchObject({ optionId: "a" });
 });

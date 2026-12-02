@@ -101,6 +101,10 @@ export function problems(value: Config): string[] {
   else if (command.startsWith("-"))
     found.push("The command can't start with `-`.");
   else if (command.includes("=")) found.push("The command can't contain `=`.");
+  else if (!command.startsWith("/") && /\s/.test(command))
+    found.push(
+      "The command can't contain spaces. Put arguments under Arguments.",
+    );
   if (!workspace.trim()) found.push("Choose a workspace.");
   else if (!ABSOLUTE.test(workspace))
     found.push("The workspace must be an absolute path or start with `~/`.");

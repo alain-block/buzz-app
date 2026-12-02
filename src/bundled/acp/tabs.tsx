@@ -75,6 +75,19 @@ const SOUND = { command: "harness", args: [], env: {}, workspace: "/" };
 /** `value`'s problems in its `part` alone. */
 const problemsIn = (value: Config, part: Part) =>
   problems({ ...value, ...SOUND, [part]: value[part] });
+/** What the rows would lose on save: a value with no name, or a name set
+ * twice. */
+function rowProblems(rows: readonly Row[]): string[] {
+  const names = rows.map(({ name }) => name.trim()).filter(Boolean);
+  return [
+    ...(rows.some(({ name, value }) => !name.trim() && value)
+      ? ["Name every variable that has a value."]
+      : []),
+    ...[...new Set(names.filter((name, i) => names.indexOf(name) !== i))].map(
+      (name) => `\`${name}\` is set more than once.`,
+    ),
+  ];
+}
 const envOf = (rows: readonly Row[]) =>
   Object.fromEntries(
     rows.filter(({ name }) => name.trim()).map((r) => [r.name.trim(), r.value]),
@@ -107,7 +120,7 @@ export function Confirmation({ value }: Readonly<{ value: Config }>) {
       </dd>
       <dt>In</dt>
       <dd>
-        <code>{value.workspace}</code>
+        <code>{JSON.stringify(value.workspace)}</code>
       </dd>
       <dt>Environment</dt>
       <dd>
@@ -137,12 +150,6 @@ const SCOPE_GROUPS = [
   },
 ];
 
-/** A sign-in the harness asked for on a failed turn: the methods it
- * advertised, as text from the harness, never run. */
-export type SignIn = Readonly<{
-  methods: readonly Readonly<{ name: string; description?: string }>[];
-}>;
-
 /** One conversation in the History list. */
 export type Conversation = Readonly<{
   key: string;
@@ -160,9 +167,6 @@ export type Conversation = Readonly<{
 /** What the tabs read from and ask of the runtime. */
 export type TabsRuntime = Readonly<{
   subscribe(listener: () => void): () => void;
-  signIn(agent: string): SignIn | undefined;
-  /** Restarts the agent's harness after the owner signs in. */
-  recheck(agent: string): Promise<string | undefined>;
   conversations(agent: string): readonly Conversation[];
   /** Whether the agent's harness can replay its sessions; undefined until
    * known. */
@@ -228,58 +232,6 @@ function ModelFields({
         />
       )}
     </>
-  );
-}
-
-/** Sign-in guidance after a turn failed on login: the preset's own advice,
- * the methods the harness named, and Recheck once the owner signed in. */
-function SignInGuidance({
-  agent,
-  presetId,
-  runtime,
-}: Readonly<{ agent: string; presetId: string; runtime: TabsRuntime }>) {
-  const signIn = useSyncExternalStore(runtime.subscribe, () =>
-    runtime.signIn(agent),
-  );
-  const [checking, setChecking] = useState(false);
-  const [failed, setFailed] = useState<string>();
-  if (!signIn) return null;
-  const recheck = async () => {
-    setChecking(true);
-    setFailed(undefined);
-    try {
-      setFailed(await runtime.recheck(agent));
-    } finally {
-      setChecking(false);
-    }
-  };
-  return (
-    <section role="alert" className="grid gap-2">
-      <h3 className="m-0 text-body">Sign in to the harness</h3>
-      <p>
-        Its last turn failed because it needs you to sign in.{" "}
-        {preset(presetId)?.login ?? "Sign in the way your harness documents."}
-      </p>
-      {signIn.methods.length > 0 && (
-        <div>
-          <p>The harness says it supports these (instructions from it):</p>
-          <ul>
-            {signIn.methods.map((method) => (
-              <li key={method.name}>
-                {method.name}
-                {method.description ? `: ${method.description}` : ""}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      <div>
-        <Button loading={checking} onClick={recheck}>
-          Recheck
-        </Button>
-      </div>
-      {failed && <p className="buzz-field-error">Recheck failed: {failed}</p>}
-    </section>
   );
 }
 
@@ -400,10 +352,11 @@ export function createTabs({
       args:
         args === undefined ? saved.args : args === "" ? [] : args.split("\n"),
       env: envOf(rows),
+      workspace: draft.workspace.trim(),
     };
     const configChanged = JSON.stringify(edited) !== JSON.stringify(saved);
     const changed = configChanged || Boolean(settingsHost?.pendingSave);
-    const found = problems(edited);
+    const found = [...problems(edited), ...rowProblems(rows)];
     // Until then the field counts as saved, so stored problems show at once.
     const counted = (part: Part) => submitted || left.has(part);
     const shown = {
@@ -413,7 +366,11 @@ export function createTabs({
       env: counted("env") ? edited.env : saved.env,
       workspace: counted("workspace") ? edited.workspace : saved.workspace,
     };
-    const errorIn = (part: Part) => problemsIn(shown, part).join(" ");
+    const errorIn = (part: Part) =>
+      [
+        ...problemsIn(shown, part),
+        ...(part === "env" && counted("env") ? rowProblems(rows) : []),
+      ].join(" ");
     const launchChanged =
       JSON.stringify([
         edited.command,
@@ -496,11 +453,6 @@ export function createTabs({
         }}
       >
         {settingsHost?.typeControl?.(configChanged)}
-        <SignInGuidance
-          agent={agent.key}
-          presetId={saved.preset}
-          runtime={runtime}
-        />
         {!saved.command && preset(saved.preset) && (
           <p role="status">
             Set up on this device: choose{" "}

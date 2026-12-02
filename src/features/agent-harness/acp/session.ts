@@ -4,7 +4,7 @@ import type { HostMcpServer } from "../../host/service";
 import { ContextMeter } from "../context-meter";
 import { NO_OPTIONS, offers, optionState, values } from "./options";
 import { type AcpProcess, REQUEST_TIMEOUT_MS } from "./process";
-import { AUTH_REQUIRED, codeOf, errorMessage, stepLabel } from "./steps";
+import { codeOf, errorMessage, stepLabel } from "./steps";
 import {
   type ActivityReceipt,
   type BuildPrompt,
@@ -567,7 +567,6 @@ export class AcpSession {
             ok: false,
             error,
             ...(code === undefined ? {} : { code }),
-            ...this.signIn(code),
             undelivered: true,
           }
         : { ok: true, undelivered: true },
@@ -878,20 +877,11 @@ export class AcpSession {
     const text = this.acted || this.stopped ? "" : this.written.trim();
     const failure = this.lastFailure;
     this.settle({
-      ...(failure?.error
-        ? { ok: false, ...failure, ...this.signIn(failure.code) }
-        : { ok: true }),
+      ...(failure?.error ? { ok: false, ...failure } : { ok: true }),
       ...(text ? { text } : {}),
       ...(this.acted ? { answered: true } : {}),
       ...(!failure?.error && this.stopped?.ended ? { stopped: true } : {}),
     });
-  }
-  /** For a pinned session's `auth_required` error: the sign-in methods
-   * `initialize` advertised. */
-  private signIn(code: number | undefined) {
-    return this.parity && code === AUTH_REQUIRED
-      ? { authMethods: this.acp.authMethods }
-      : {};
   }
   /** The owner's cancel ended the turn, if it was stopping it. */
   private cancelEnded() {

@@ -17,12 +17,7 @@ import { approve, approved, type Config, DEFAULT_CONFIG } from "./config";
 import { READY } from "./harness";
 import { launchKey, modelCache } from "./models";
 import { AcpRuntime } from "./runtime";
-import {
-  type Conversation,
-  createTabs,
-  type SignIn,
-  type TabsRuntime,
-} from "./tabs";
+import { type Conversation, createTabs, type TabsRuntime } from "./tabs";
 
 afterEach(() => {
   cleanup();
@@ -32,8 +27,6 @@ afterEach(() => {
 function fakeRuntime(over: Partial<TabsRuntime> = {}): TabsRuntime {
   return {
     subscribe: () => () => {},
-    signIn: () => undefined,
-    recheck: async () => undefined,
     conversations: () => [],
     replays: () => undefined,
     transcript: async () => undefined,
@@ -130,6 +123,22 @@ it("won't save a reserved env name, and says so once the field is left", async (
   await userEvent.click(screen.getByRole("textbox", { name: "Workspace" }));
   expect(screen.getByRole("alert")).toHaveTextContent("reserved for Buzz");
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(saves).toHaveLength(0);
+});
+
+it("won't save a value with no name or a name set twice", async () => {
+  const { saves } = mount();
+  await userEvent.click(screen.getByRole("button", { name: "Add variable" }));
+  await userEvent.type(
+    screen.getByRole("textbox", { name: "Name of variable 3" }),
+    "PATH",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Add variable" }));
+  await userEvent.type(screen.getByLabelText("Value of variable 4"), "orphan");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Name every variable that has a value. `PATH` is set more than once.",
+  );
   expect(saves).toHaveLength(0);
 });
 
@@ -242,31 +251,6 @@ it("offers the models a launch has shown, with efforts only once selected", asyn
   expect(screen.getByRole("combobox", { name: "Model" })).toBeInTheDocument();
   // Model B was never selected, so no efforts are borrowed from A.
   expect(screen.queryByRole("combobox", { name: "Thinking" })).toBeNull();
-});
-
-it("shows the harness's sign-in methods as its text and rechecks on demand", async () => {
-  const signIn: SignIn = {
-    methods: [{ name: "Browser", description: "Run its login" }],
-  };
-  const recheck = vi.fn(async () => "still signed out");
-  const { SettingsTab } = createTabs({
-    check: vi.fn(),
-    cache: modelCache(localStorage),
-    runtime: fakeRuntime({ signIn: () => signIn, recheck }),
-  });
-  render(
-    <SettingsTab
-      agent={{ key: "p1", pubkey: "p1", config: start } as Agent<Config>}
-      save={async () => {}}
-    />,
-  );
-  expect(screen.getByText(/instructions from it/)).toBeInTheDocument();
-  expect(screen.getByText("Browser: Run its login")).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Recheck" }));
-  expect(recheck).toHaveBeenCalledWith("p1");
-  expect(
-    await screen.findByText("Recheck failed: still signed out"),
-  ).toBeInTheDocument();
 });
 
 it("lists conversations and says when the harness can't replay them", async () => {

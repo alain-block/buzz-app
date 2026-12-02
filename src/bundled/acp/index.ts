@@ -5,7 +5,7 @@ import type { PluginModule } from "../../plugins/api";
 import { adopt, carry, type Config, config, DEFAULT_CONFIG } from "./config";
 import { check } from "./harness";
 import { launchKey, modelCache, modelName, picks } from "./models";
-import { preset } from "./presets";
+import { presetOf } from "./presets";
 import { AcpRuntime } from "./runtime";
 import { syncedSettingsSchema, withSyncedSettings } from "./settings";
 import { createTabs } from "./tabs";
@@ -89,7 +89,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
       const value = config(agent.config);
       return value.model
         ? modelName(cache, value)
-        : (preset(value.preset)?.title ?? (value.command || "ACP agent"));
+        : (presetOf(value)?.title ?? (value.command || "ACP agent"));
     },
     describeMigration: (saved) => {
       const { model, effort, scope } = config(saved);

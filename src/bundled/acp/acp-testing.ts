@@ -68,8 +68,6 @@ export function fakeHarness(
     /** The `configOptions` every session answers with; a set replaces the
      * chosen value. */
     configOptions?: readonly Record<string, unknown>[];
-    /** The sign-in methods `initialize` advertises. */
-    authMethods?: readonly Record<string, unknown>[];
     /** Requests answered with this error. */
     errors?: Readonly<Record<string, { code: number; message: string }>>;
     /** Updates `session/load` replays before it answers. */
@@ -179,9 +177,6 @@ export function fakeHarness(
                 agentCapabilities: options.capabilities ?? {
                   mcpCapabilities: { http: true },
                 },
-                ...(options.authMethods
-                  ? { authMethods: options.authMethods }
-                  : {}),
               },
             });
           else if (method === "session/new") {

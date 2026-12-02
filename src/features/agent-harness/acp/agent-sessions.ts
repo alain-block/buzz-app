@@ -12,13 +12,7 @@ import type { SessionAction } from "../../agents/service";
 import { offers } from "./options";
 import type { AcpProcess } from "./process";
 import type { AcpSession, Parity, Turn, TurnRoute } from "./session";
-import {
-  AUTH_REQUIRED,
-  authMethodsOf,
-  codeOf,
-  errorMessage,
-  HintedError,
-} from "./steps";
+import { codeOf, errorMessage, HintedError } from "./steps";
 import {
   type ActivityReceipt,
   type BuildPrompt,
@@ -160,18 +154,6 @@ export type ProcessSource = Readonly<{
   /** Keeps a generation's process alive until released; release is
    * idempotent. A process stops only once no hold on it remains. */
   hold?(generation: Generation): Readonly<{ release(): void }>;
-  /** Stops the current process and starts it again from the confirmed
-   * launch, read afresh: after the owner signs in. */
-  restart?(o: RestartOptions): Promise<Settled>;
-}>;
-export type RestartOptions = Readonly<{
-  signal?: AbortSignal;
-  /** 30s by default, for every try together. */
-  deadlineMs?: number;
-  /** 3 by default. */
-  tries?: number;
-  /** 1s by default, doubling. */
-  backoffMs?: number;
 }>;
 
 /** A session's hold on one MCP server in the pool. */
@@ -870,9 +852,6 @@ export class AgentSessions<S = unknown> {
         ok: false,
         error: `${this.options.label} could not start: ${message(error)}`,
         ...(code === undefined ? {} : { code }),
-        ...(this.options.pin && code === AUTH_REQUIRED
-          ? { authMethods: authMethodsOf(error) }
-          : {}),
         undelivered: true,
         ...(error instanceof HintedError ? { hint: error.hint } : {}),
       };
@@ -1271,9 +1250,6 @@ export class AgentSessions<S = unknown> {
         ok: false,
         error: `${this.options.label} could not start: ${message(error)}`,
         ...(code === undefined ? {} : { code }),
-        ...(code === AUTH_REQUIRED
-          ? { authMethods: authMethodsOf(error) }
-          : {}),
       };
     } finally {
       this.once.delete(key);
@@ -1348,18 +1324,6 @@ export class AgentSessions<S = unknown> {
    * opening ones finish their own turn first. */
   restart(): void {
     for (const key of [...this.claims.keys()]) this.retire(key);
-  }
-  /** After sign-in: fails live sessions, keeping their records, and restarts
-   * the process through `process.restart`. */
-  async reconnect(o: RestartOptions = {}): Promise<Settled> {
-    const { process } = this.options;
-    if (!process.restart)
-      return { ok: false, error: "Restart isn't available for this agent" };
-    for (const [key, live] of [...this.live]) {
-      live.session.fail("Restarting after sign-in");
-      this.drop(key, live);
-    }
-    return process.restart(o);
   }
 
   /** Closes its sessions, ending their turns; the process keeps serving other
