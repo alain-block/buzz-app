@@ -13,12 +13,6 @@ import { offers } from "./options";
 import type { AcpProcess } from "./process";
 import type { AcpSession, Parity, Turn, TurnRoute } from "./session";
 import { AUTH_REQUIRED, codeOf, errorMessage, HintedError } from "./steps";
-
-/** `result`, naming `generation` when its process needs signing in again. */
-const signedOut = (result: Settled, generation?: Generation): Settled =>
-  generation && result.code === AUTH_REQUIRED
-    ? { ...result, generation }
-    : result;
 import {
   type ActivityReceipt,
   type BuildPrompt,
@@ -37,6 +31,12 @@ import {
   type Source,
   type ToolServer,
 } from "./types";
+
+/** `result`, naming `generation` when its process needs signing in again. */
+const signedOut = (result: Settled, generation?: Generation): Settled =>
+  generation && result.code === AUTH_REQUIRED
+    ? { ...result, generation }
+    : result;
 
 /** A conversation's session closes after this long without a message. */
 export const IDLE_MS = 15 * 60_000;
@@ -742,19 +742,16 @@ export class AgentSessions<S = unknown> {
             continue;
           }
         }
-        return signedOut(
-          await this.answer(
-            key,
-            live,
-            seen,
-            text,
-            { ...activity, ...(current ? { current } : {}) },
-            turn.model,
-            turn.effort,
-            kept,
-            turn,
-          ),
-          live.claim?.pinned.generation,
+        return this.answer(
+          key,
+          live,
+          seen,
+          text,
+          { ...activity, ...(current ? { current } : {}) },
+          turn.model,
+          turn.effort,
+          kept,
+          turn,
         );
       }
     } finally {
@@ -868,7 +865,7 @@ export class AgentSessions<S = unknown> {
         pinned?.generation,
       );
     }
-    return signedOut(await (started.settled ?? this.late), pinned?.generation);
+    return started.settled ?? this.late;
   }
 
   /** Resolves once each session opening now has taken its message or
@@ -1836,7 +1833,7 @@ export class AgentSessions<S = unknown> {
       if (!live.retained && !live.session.busy && this.stale(live, key))
         this.drop(key, live);
     }
-    return settled;
+    return signedOut(settled, live.claim?.pinned.generation);
   }
   /** Notes that the session took in a message or ended a turn, and what it
    * has been shown, and restarts its idle countdown. */

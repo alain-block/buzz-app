@@ -686,7 +686,7 @@ export class AcpRuntime {
     event: EventData,
     topLevel: boolean,
     /** What to do about it, in words of our own: none of the harness's.
-     * Signing in is asked on a new session's first turn. */
+     * Signing in is asked whenever the harness says it is signed out. */
     hint?: string,
   ) {
     return this.post(

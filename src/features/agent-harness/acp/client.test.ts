@@ -1007,7 +1007,6 @@ function pinnedSessions(
   o: Readonly<{
     saved?: Record<string, SavedConversation>;
     configOptions?: true;
-    restart?: () => Promise<{ ok: true }>;
     hooks?: AcpHooks;
     prompt?: () => string;
   }> = {},
@@ -1035,7 +1034,6 @@ function pinnedSessions(
         holds.push(hold);
         return { release: () => void hold.released++ };
       },
-      ...(o.restart ? { restart: o.restart } : {}),
     },
     launch: async () => ({ workspace: "/work", systemPrompt: "" }),
     choice: () => ({ provider: "", model: "" }),

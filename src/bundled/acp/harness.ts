@@ -170,14 +170,11 @@ export class HarnessProcess {
       }
   }
 
-  private readonly disposed = new AbortController();
-
   /** Stops every process, failing every session in them; a start in progress
    * is cancelled and its process killed. Nothing starts after it. Resolves
    * once every started process has exited, old generations' included. */
   async stop() {
     this.stopped = true;
-    this.disposed.abort(new Error("The harness was stopped"));
     const ending = [...this.slots.values()].map(end);
     this.slots.clear();
     await Promise.all([
