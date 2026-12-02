@@ -476,11 +476,11 @@ second
     let fillers = 0;
     const filler = (syntax: string) =>
       `${"a ".repeat(45_000)}${syntax}${fillers++}`;
-    for (const content of [
+    const shown = [
       table(73, 136),
       table(100, 99),
       `[^1]\n\n[^1]: ${"> ".repeat(98)}www.example.com`,
-    ]) {
+    ].map((content) => {
       // Other tests show these bodies with another first line.
       const body = `Copy @Mic\n\n${content}`;
       const { row } = props(body);
@@ -496,16 +496,23 @@ second
       expect(messageCopyText(row, profiles, [])).toBe(copied);
       expect(messageEditText(row, profiles, [])).toBe(copied);
       expect(fromMarkdownCalls).not.toHaveBeenCalled();
-      // Bodies without GFM syntax need no result, so they do not evict it.
-      for (let index = 0; index < 12; index++) render(filler(""));
+      return { content, row, parsed, text };
+    });
+    // Each filler is a large parse, so all three bodies share them.
+    // Bodies without GFM syntax need no result, so they do not evict one.
+    for (let index = 0; index < 12; index++) render(filler(""));
+    fromMarkdownCalls.mockClear();
+    for (const { content, row, text } of shown)
+      expect(rendersAsText(row, profiles, []), content.slice(0, 40)).toBe(text);
+    expect(fromMarkdownCalls).not.toHaveBeenCalled();
+    // Chat evicts its results for the bodies that it shows later. Then the
+    // parse decides again.
+    for (let index = 0; index < 12; index++) render(filler("~"));
+    for (const { content, row, parsed } of shown) {
       fromMarkdownCalls.mockClear();
-      expect(rendersAsText(row, profiles, [])).toBe(text);
-      expect(fromMarkdownCalls).not.toHaveBeenCalled();
-      // Chat evicts its result for the bodies that it shows later. Then the
-      // parse decides again.
-      for (let index = 0; index < 12; index++) render(filler("~"));
-      fromMarkdownCalls.mockClear();
-      expect(rendersAsText(row, profiles, [])).toBe(parsed);
+      expect(rendersAsText(row, profiles, []), content.slice(0, 40)).toBe(
+        parsed,
+      );
       expect(fromMarkdownCalls).toHaveBeenCalled();
     }
   });
