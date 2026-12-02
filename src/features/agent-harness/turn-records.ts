@@ -131,7 +131,8 @@ export const eventBody = (
 };
 
 /** Who sent the event in an `eventBody`, and its request; undefined for any
- * other text. Older sessions follow the event with a `Request:` line. */
+ * other text. Older sessions follow the event with a `Request:` line, and
+ * older still escape a record that names its `author` and `npub`. */
 export function readEventBody(body: string) {
   const match = /^(\{[^\n]*\})(?:\nRequest: ("[^\n]*"))?$/.exec(body);
   if (!match?.[1]) return undefined;
@@ -140,10 +141,16 @@ export function readEventBody(body: string) {
       pubkey?: unknown;
       kind?: unknown;
       content?: unknown;
+      author?: unknown;
+      npub?: unknown;
     } | null;
+    // An `author` or `npub` marks an escaped record from before exact records.
     const request: unknown =
       match[2] === undefined
-        ? typeof event?.kind === "number" && event.content
+        ? typeof event?.kind === "number" &&
+          event.author === undefined &&
+          event.npub === undefined &&
+          event.content
         : JSON.parse(match[2]);
     const pubkey = event?.pubkey;
     return typeof pubkey === "string" && typeof request === "string"

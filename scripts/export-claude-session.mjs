@@ -12,15 +12,18 @@ const resultText = (content) =>
 // the request; earlier ones follow it with a quoted `Request:` line. Older
 // events carry `Content: <message>` followed by a `Tags:` line. Any other
 // `Request:` line is the message's own text.
-const EVENT_SECTION =
+export const EVENT_SECTION =
   /^<(buzz-event|new-message-arrived-while-you-were-working)(?:\s[^<>]*)?>\n(\{[^\n]*\})(?:\nRequest: ("[^\n]*"))?\n<\/\1>$/gm;
-const eventRequest = (event, request) => {
+export const eventRequest = (event, request) => {
   try {
     const parsed = JSON.parse(event);
     const pubkey = parsed?.pubkey;
     const value =
       request === undefined
-        ? typeof parsed?.kind === "number" && parsed.content
+        ? typeof parsed?.kind === "number" &&
+          parsed.author === undefined &&
+          parsed.npub === undefined &&
+          parsed.content
         : JSON.parse(request);
     return typeof pubkey === "string" && typeof value === "string"
       ? value

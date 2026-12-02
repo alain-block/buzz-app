@@ -3,6 +3,7 @@
 import { isMessageTool } from "../../buzz-mcp/session-tools";
 import { readEventBody } from "../../features/agent-harness/turn-records";
 import {
+  EVENT_TAGS,
   postedAs,
   promptSections,
   type ToolItem,
@@ -73,9 +74,12 @@ function sender(sections: readonly { body: string }[]) {
 
 /** The owner's request inside a Buzz turn input: its event's content, or an
  * older input's bare `Request:` line. Other framing stays in sections. */
-function request(text: string, sections: readonly { body: string }[]) {
-  for (const { body } of sections) {
-    const event = readEventBody(body);
+function request(
+  text: string,
+  sections: readonly { tag: string; body: string }[],
+) {
+  for (const { tag, body } of sections) {
+    const event = EVENT_TAGS.has(tag) ? readEventBody(body) : undefined;
     if (event) return event.request;
   }
   const quoted = [...text.matchAll(/^Request: (".*")$/gm)].pop()?.[1];

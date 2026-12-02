@@ -28,6 +28,14 @@ it("still reads an older body's Request line, and a kindless record only with on
   expect(readEventBody(record)).toBeUndefined();
 });
 
+it("prefers an older body's Request line over its content", () => {
+  const record = `{"pubkey":"${pubkey}","kind":9,"content":"@Codex fix"}`;
+  expect(readEventBody(`${record}\nRequest: "fix"`)).toEqual({
+    pubkey,
+    request: "fix",
+  });
+});
+
 it("reads only a record that is one line", () => {
   const body = eventBody({ ...event, content: "fix it" });
   expect(readEventBody(body.replace("{", '{\n"x":1,'))).toBeUndefined();

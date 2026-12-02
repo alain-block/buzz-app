@@ -150,7 +150,8 @@ export const sectionTitle = (tag: string) => TITLES.get(tag) ?? tag;
 
 /** A steer's section holds its event, or before exact records, a whole turn. */
 export const STEER = "new-message-arrived-while-you-were-working";
-const EVENT_TAGS = new Set(["buzz-event", STEER]);
+/** Sections whose body can be an event record. */
+export const EVENT_TAGS = new Set(["buzz-event", STEER]);
 
 /** Wrappers inside a base section's text: part of that text, not framing. */
 const INLINE = new Set(["owner-section", "plugin-section"]);

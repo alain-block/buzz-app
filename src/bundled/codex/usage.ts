@@ -3,7 +3,10 @@
 // What each thread said is kept while the app runs, so a later read opens only
 // the rollouts of threads Codex updated since.
 import { readEventBody } from "../../features/agent-harness/turn-records";
-import { promptSections } from "../../features/agents/activity-transcript";
+import {
+  EVENT_TAGS,
+  promptSections,
+} from "../../features/agents/activity-transcript";
 import type {
   SessionUsage,
   UsageObservation,
@@ -65,7 +68,9 @@ function buzzStart(prompt: string) {
   const root = str(context?.session_thread);
   // Its event's request, else an older input's bare `Request:` line.
   let request = sections
-    .map(({ body }) => readEventBody(body)?.request)
+    .map(({ tag, body }) =>
+      EVENT_TAGS.has(tag) ? readEventBody(body)?.request : undefined,
+    )
     .find((value) => value !== undefined);
   if (request === undefined)
     for (const { body } of sections) {
