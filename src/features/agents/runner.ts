@@ -3620,7 +3620,10 @@ export class AgentRunners {
             trigger,
             trigger.slug.replace(/^watch\//, ""),
             delivery.current,
-            { conversationAddsAttention: type.conversationAddsAttention },
+            {
+              conversationAddsAttention:
+                type.conversationAddsAttention === true,
+            },
           );
           if (text !== undefined) job.work?.requestText(text);
           return text;
