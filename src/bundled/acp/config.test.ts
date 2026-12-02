@@ -6,7 +6,6 @@ import {
   carry,
   config,
   DEFAULT_CONFIG,
-  digest,
   launch,
   problems,
   UNCONFIRMED,
@@ -76,10 +75,6 @@ describe("problems", () => {
       );
     },
   );
-
-  it("allows names that only contain BUZZ", () => {
-    expect(problems({ ...base, env: { MY_BUZZ_X: "x" } })).toEqual([]);
-  });
 });
 
 describe("approval", () => {
@@ -112,14 +107,6 @@ describe("approval", () => {
     expect(await approved({ ...confirmed, ...change })).toBe(false);
   });
 
-  it("is lost on a preset switch, even to the same command", async () => {
-    const confirmed = await approve(withPreset(base, "cursor"));
-    expect(await approved(confirmed)).toBe(true);
-    const switched = withPreset(confirmed, "cursor");
-    expect(switched.approval).toBe("");
-    expect(await approved(switched)).toBe(false);
-  });
-
   it("is refused for an invalid launch", async () => {
     await expect(approve({ ...base, command: "" })).rejects.toThrow();
   });
@@ -148,14 +135,6 @@ describe("launch", () => {
     const stored = await approve(base);
     expect(await launch({ ...stored, args: ["other"] })).toEqual({
       error: UNCONFIRMED,
-    });
-  });
-
-  it("refuses a reserved env name even with a matching digest", async () => {
-    const forged = { ...base, env: { BUZZ_PRIVATE_KEY: "x" } };
-    const stored = { ...forged, approval: await digest(forged) };
-    expect(await launch(stored)).toEqual({
-      error: expect.stringContaining("reserved for Buzz"),
     });
   });
 

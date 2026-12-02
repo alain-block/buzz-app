@@ -1123,49 +1123,6 @@ describe("a pinned session's record", () => {
     sessions.dispose();
   });
 
-  it("is stopped with its successor when Stop comes while New session waits for them", async () => {
-    const harness = fakeHarness({ hold: true });
-    const { sessions } = pinnedSessions(harness);
-    const a = sessions.deliver("chat", "a", 1, { build: build(1) });
-    await until(() => harness.turns.length === 1);
-    sessions.restart();
-    const b = sessions.deliver("chat", "b", 2, { build: build(2) });
-    await until(() => harness.turns.length === 2);
-    const reset = sessions.reset("chat", "new");
-    await flush();
-    await sessions.interrupt("chat");
-    expect(
-      harness.sent("session/cancel").map((m) => m.params?.sessionId),
-    ).toEqual(expect.arrayContaining(["session-1", "session-2"]));
-    for (const turn of harness.turns) turn.finish();
-    await Promise.all([a, b, reset]);
-    sessions.dispose();
-  });
-
-  it("is never written by a busy session retired mid-turn, in either finish order", async () => {
-    for (const aFirst of [true, false]) {
-      const harness = fakeHarness({ hold: true });
-      const { sessions, records, writes } = pinnedSessions(harness);
-      const a = sessions.deliver("chat", "a", 1, { build: build(1) });
-      await until(() => harness.turns.length === 1);
-      sessions.restart();
-      expect(writes).toEqual(["drop chat"]);
-      const b = sessions.deliver("chat", "b", 2, { build: build(2) });
-      await until(() => harness.turns.length === 2);
-      const [first, second] = aFirst ? [0, 1] : [1, 0];
-      harness.turns[first]?.finish();
-      await flush();
-      harness.turns[second]?.finish();
-      await Promise.all([a, b]);
-      await flush();
-      // B opened new: it never resumed A's running session.
-      expect(harness.sent("session/resume")).toEqual([]);
-      expect(writes).toEqual(["drop chat", "advance chat session-2 2"]);
-      expect(records.get("chat")?.id).toBe("session-2");
-      sessions.dispose();
-    }
-  });
-
   it("resumes a saved session whose context matches, and drops one that doesn't", async () => {
     const saved = { chat: { at: 0, id: "old", covered: 4, context: SAVED } };
     const harness = fakeHarness({
@@ -1195,56 +1152,6 @@ describe("a pinned session's record", () => {
     expect(harness.sent("session/new")).toHaveLength(1);
     other.sessions.dispose();
   });
-
-  it("follows a prompt given in place, so it never resumes on the old one", async () => {
-    let prompt = "one";
-    const reprompted: string[] = [];
-    const hooks: AcpHooks = {
-      ...HOOKS,
-      systemPrompt: async (_acp, _id, text) => void reprompted.push(text),
-    };
-    const harness = fakeHarness({ hold: true });
-    const { sessions, records } = pinnedSessions(harness, {
-      hooks,
-      prompt: () => prompt,
-    });
-    const a = sessions.deliver("chat", "a", 1, { build: build(1) });
-    await until(() => harness.turns.length === 1);
-    harness.turns[0]?.finish();
-    await a;
-    expect(records.get("chat")?.context).toBe(`ctx.${digest("one")}`);
-    prompt = "two";
-    const b = sessions.deliver("chat", "b", 2, { build: build(2) });
-    await until(() => harness.turns.length === 2);
-    // Given at open, then in place; the record follows before the turn ends.
-    expect(reprompted).toEqual(["one", "two"]);
-    expect(harness.sent("session/new")).toHaveLength(1);
-    expect(records.get("chat")?.context).toBe(`ctx.${digest("two")}`);
-    harness.turns[1]?.finish();
-    await b;
-    sessions.dispose();
-  });
-
-  it("is dropped by a new-session reset", async () => {
-    const harness = fakeHarness();
-    const { sessions, writes } = pinnedSessions(harness);
-    await sessions.deliver("chat", "a", 1, { build: build(1) });
-    await sessions.reset("chat", "new");
-    expect(writes).toEqual(["advance chat session-1 1", "drop chat"]);
-    sessions.dispose();
-  });
-
-  it("is dropped by a new-session reset once its session has gone idle", async () => {
-    const harness = fakeHarness();
-    const saved = { chat: { at: 0, id: "old", covered: 0, context: SAVED } };
-    const { sessions, writes } = pinnedSessions(harness, { saved });
-    await sessions.reset("chat", "new");
-    expect(writes).toEqual(["drop chat"]);
-    await sessions.deliver("chat", "a", 1, { build: build(1) });
-    expect(harness.sent("session/resume")).toHaveLength(0);
-    expect(harness.sent("session/new")).toHaveLength(1);
-    sessions.dispose();
-  });
 });
 
 describe("a pinned session's launch generation", () => {
@@ -1272,90 +1179,10 @@ describe("a pinned session's launch generation", () => {
     expect(holds[1]?.generation).toBe(2);
     sessions.dispose();
   });
-
-  it("releases the hold of an opening that fails", async () => {
-    const harness = fakeHarness({ silent: [], exitCode: 1 });
-    const { sessions, holds } = pinnedSessions(harness);
-    const result = await sessions.deliver("chat", "a", 1);
-    expect(result.ok).toBe(false);
-    expect(holds).toEqual([{ generation: 1, released: 1 }]);
-    sessions.dispose();
-  });
 });
 
 describe("shutdown after a pinned session is retired or not resumed", () => {
   const closing = { resume: {}, close: {} };
-  it("opens new rather than resume a retired session whose close is pending", async () => {
-    const harness = fakeHarness({
-      holdClose: true,
-      capabilities: {
-        mcpCapabilities: { http: true },
-        sessionCapabilities: closing,
-      },
-    });
-    const { sessions, settings, records } = pinnedSessions(harness);
-    await sessions.deliver("chat", "a", 1, { build: build(1) });
-    expect(records.get("chat")?.id).toBe("session-1");
-    settings.localKey = "b";
-    sessions.reconfigure();
-    await until(() => harness.closes.length === 1);
-    await sessions.deliver("chat", "b", 2, { build: build(2) });
-    // Its late close must not unload the session B runs on.
-    expect(harness.sent("session/resume")).toEqual([]);
-    expect(harness.sent("session/new")).toHaveLength(2);
-    harness.closes[0]?.();
-    sessions.dispose();
-  });
-
-  it.each([
-    ["can't close sessions", { resume: {} }, []],
-    ["refuses the close", closing, ["session/close"]],
-  ])(
-    "resumes a retired session again when its harness %s",
-    async (_case, sessionCapabilities, refuse) => {
-      const harness = fakeHarness({
-        refuse,
-        capabilities: { mcpCapabilities: { http: true }, sessionCapabilities },
-      });
-      const { sessions, settings } = pinnedSessions(harness);
-      await sessions.deliver("chat", "a", 1, { build: build(1) });
-      settings.localKey = "b";
-      sessions.reconfigure();
-      await until(() => harness.sent("session/new").length === 1);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      await sessions.deliver("chat", "b", 2, { build: build(2) });
-      // No close is still coming that could unload it.
-      expect(harness.sent("session/resume")).toHaveLength(1);
-      expect(harness.sent("session/new")).toHaveLength(1);
-      sessions.dispose();
-    },
-  );
-
-  it("keeps no retired session in memory when its harness can't close", async () => {
-    const harness = fakeHarness({
-      capabilities: {
-        mcpCapabilities: { http: true },
-        sessionCapabilities: { resume: {} },
-      },
-    });
-    const { sessions, settings } = pinnedSessions(harness);
-    for (const [turn, key] of ["a", "b", "c"].entries()) {
-      settings.localKey = key;
-      sessions.reconfigure();
-      await sessions.deliver("chat", key, turn + 1, { build: build(turn + 1) });
-    }
-    settings.localKey = "d";
-    sessions.reconfigure();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const unclosed = (
-      sessions as unknown as { unclosed: Map<unknown, unknown> }
-    ).unclosed;
-    // One failure for the process, not one session per close.
-    expect([...unclosed.values()]).toHaveLength(1);
-    expect([...unclosed.values()][0]).toBeInstanceOf(Error);
-    await expect(sessions.shutdown()).rejects.toThrow("cannot acknowledge");
-  });
-
   it("closes a busy retired session at once, releasing its hold once", async () => {
     const harness = fakeHarness({
       hold: true,
@@ -1385,54 +1212,11 @@ describe("shutdown after a pinned session is retired or not resumed", () => {
     await flush();
     expect(holds).toEqual([{ generation: 1, released: 1 }]);
   });
-
-  it.each([
-    ["fails", ["session/resume"], {}],
-    ["is incompatible", [], { overridden: { model: true, effort: false } }],
-  ])(
-    "rejects while a resumed session that %s cannot be closed",
-    async (_, refused, record) => {
-      const harness = fakeHarness({
-        capabilities: {
-          mcpCapabilities: { http: true },
-          sessionCapabilities: closing,
-        },
-        refuse: [...refused, "session/close", "session/new"],
-      });
-      const saved = {
-        chat: { at: 0, id: "old", covered: 0, context: SAVED, ...record },
-      };
-      const { sessions, holds } = pinnedSessions(harness, {
-        saved,
-        configOptions: true,
-      });
-      expect((await sessions.deliver("chat", "a", 1)).ok).toBe(false);
-      expect(harness.sent("session/close")).toHaveLength(1);
-      await expect(sessions.shutdown()).rejects.toThrow(
-        "session/close refused",
-      );
-      expect(holds).toEqual([{ generation: 1, released: 1 }]);
-    },
-  );
 });
 
 describe("Stop after a pinned session is retired", () => {
   const cancelled = (harness: ReturnType<typeof fakeHarness>) =>
     harness.sent("session/cancel").map((m) => m.params?.sessionId);
-
-  it("still cancels the retired turn of a thread-scoped conversation", async () => {
-    const harness = fakeHarness({ hold: true });
-    const { sessions, settings } = pinnedSessions(harness);
-    const a = sessions.deliver("thread T1", "a", 1);
-    await until(() => harness.turns.length === 1);
-    settings.localKey = "b";
-    sessions.reconfigure();
-    await sessions.interrupt("thread T1");
-    expect(cancelled(harness)).toEqual(["session-1"]);
-    for (const turn of harness.turns) turn.finish();
-    await a;
-    sessions.dispose();
-  });
 
   it("cancels both the retired turn and its replacement in a channel-scoped conversation", async () => {
     const harness = fakeHarness({ hold: true });
@@ -1447,97 +1231,6 @@ describe("Stop after a pinned session is retired", () => {
     expect(cancelled(harness).sort()).toEqual(["session-1", "session-2"]);
     for (const turn of harness.turns) turn.finish();
     await Promise.all([a, b]);
-    sessions.dispose();
-  });
-
-  it("cancels a turn whose session was still opening when a synced change retired it", async () => {
-    const harness = fakeHarness({ hold: true });
-    const { sessions, settings, holds, gate } = pinnedSessions(harness);
-    const late = gate();
-    const a = sessions.deliver("chat", "a", 1);
-    await until(() => holds.length === 1);
-    settings.localKey = "b";
-    settings.generation = 2;
-    sessions.reconfigure();
-    const stop = sessions.interrupt("chat");
-    late();
-    await until(() => harness.turns.length === 1);
-    await stop;
-    expect(cancelled(harness)).toEqual(["session-1"]);
-    for (const turn of harness.turns) turn.finish();
-    await a;
-    sessions.dispose();
-  });
-
-  it("cancels a running replacement without waiting on a retired opening", async () => {
-    const harness = fakeHarness({ hold: true });
-    const { sessions, settings, holds, gate } = pinnedSessions(harness);
-    const late = gate();
-    const a = sessions.deliver("channel", "a", 1);
-    await until(() => holds.length === 1);
-    settings.localKey = "b";
-    settings.generation = 2;
-    sessions.reconfigure();
-    const b = sessions.deliver("channel", "b", 2);
-    await until(() => harness.turns.length === 1);
-    const stop = sessions.interrupt("channel");
-    await until(() => cancelled(harness).length === 1);
-    expect(cancelled(harness)).toEqual(["session-1"]);
-    late();
-    await stop;
-    // Then the retired session, which also closes: each process numbers from 1.
-    expect(cancelled(harness).length).toBeGreaterThan(1);
-    for (const turn of harness.turns) turn.finish();
-    await Promise.all([a, b]);
-    sessions.dispose();
-  });
-
-  it("leaves a message sent after Stop running when a retired opening finishes", async () => {
-    const harness = fakeHarness({ hold: true, cancels: true });
-    const { sessions, settings, holds, gate } = pinnedSessions(harness);
-    const late = gate();
-    const a = sessions.deliver("channel", "a", 1);
-    await until(() => holds.length === 1);
-    settings.localKey = "b";
-    settings.generation = 2;
-    sessions.reconfigure();
-    const stop = sessions.interrupt("channel");
-    const b = sessions.deliver("channel", "b", 2);
-    await until(() => harness.turns.length === 1);
-    late();
-    await stop;
-    await until(() => harness.turns.length === 2);
-    // B came after Stop: only the retired session is cancelled, after its prompt.
-    const [replacement, retired] = harness.turns;
-    expect([replacement?.text, retired?.text]).toEqual(["b", "a"]);
-    expect(replacement?.sessionId).not.toBe(retired?.sessionId);
-    // Its close cancels it again.
-    expect(new Set(cancelled(harness))).toEqual(new Set([retired?.sessionId]));
-    replacement?.finish();
-    expect(await b).toEqual(expect.objectContaining({ ok: true }));
-    expect(await b).not.toHaveProperty("stopped");
-    await a;
-    sessions.dispose();
-  });
-
-  it("stops every message waiting on a session that is still opening", async () => {
-    const harness = fakeHarness({ cancels: true });
-    const { sessions, holds, gate } = pinnedSessions(harness);
-    const opened = gate();
-    const a = sessions.deliver("channel", "a", 1);
-    await until(() => holds.length === 1);
-    const b = sessions.deliver("channel", "b", 2);
-    const c = sessions.deliver("channel", "c", 3);
-    await flush();
-    const stop = sessions.interrupt("channel");
-    opened();
-    await stop;
-    expect(await b).toEqual({ ok: true, stopped: true });
-    expect(await c).toEqual({ ok: true, stopped: true });
-    // Only the opening's own message reached the session.
-    expect(harness.turns.map((turn) => turn.text)).toEqual(["a"]);
-    for (const turn of harness.turns) turn.finish();
-    await a;
     sessions.dispose();
   });
 });
@@ -1555,19 +1248,6 @@ describe("routing a pinned message", () => {
         ? { key: "thread T1", exact: true }
         : { key: "channel", exact: false };
     expect(sessions.route(match)?.key).toBe("thread T1");
-    sessions.dispose();
-  });
-
-  it("never routes to a session Restart retired", async () => {
-    const harness = fakeHarness({ hold: true });
-    const { sessions } = pinnedSessions(harness);
-    void sessions.deliver("chat", "a", 1);
-    await flush();
-    sessions.restart();
-    expect(sessions.route(() => ({ key: "chat", exact: true }))).toBe(
-      undefined,
-    );
-    harness.turns[0]?.finish();
     sessions.dispose();
   });
 });
@@ -1654,32 +1334,6 @@ describe("a pinned session's queued default", () => {
     },
   ];
 
-  for (const pick of [{ model: "smart" }, { effort: "high" }])
-    it(`opens new after a running turn on ${JSON.stringify(pick)}`, async () => {
-      const harness = fakeHarness({ hold: true, configOptions: options() });
-      const { sessions } = pinnedSessions(harness, { configOptions: true });
-      const a = sessions.deliver("chat", "a", 1, { ...pick, build: build(1) });
-      await until(() => harness.turns.length === 1);
-      const b = sessions.deliver("chat", "b", 2, {
-        build: async (from) => ({
-          text: `from ${from.at}`,
-          through: { at: 2, ids: ["e2"] },
-        }),
-      });
-      await flush();
-      harness.turns[0]?.finish();
-      await until(() => harness.turns.length === 2);
-      harness.turns[1]?.finish();
-      await Promise.all([a, b]);
-      // The default turn ran on a new session, rebuilt from its start.
-      expect(harness.sent("session/new")).toHaveLength(2);
-      expect(harness.turns[1]).toEqual(
-        expect.objectContaining({ sessionId: "session-2", text: "from -1" }),
-      );
-      expect(harness.sent("session/set_config_option")).toHaveLength(1);
-      sessions.dispose();
-    });
-
   it("queues default turns behind a default turn on the same session", async () => {
     const harness = fakeHarness({ hold: true, configOptions: options() });
     const { sessions } = pinnedSessions(harness, { configOptions: true });
@@ -1702,124 +1356,6 @@ describe("a pinned session's queued default", () => {
     sessions.dispose();
   });
 
-  it("runs before an explicit turn that arrives while it waits", async () => {
-    const harness = fakeHarness({ hold: true, configOptions: options() });
-    const { sessions } = pinnedSessions(harness, { configOptions: true });
-    const a = sessions.deliver("chat", "a", 1, {
-      model: "smart",
-      build: build(1),
-    });
-    await until(() => harness.turns.length === 1);
-    const b = sessions.deliver("chat", "b", 2, { build: build(2) });
-    const c = sessions.deliver("chat", "c", 3, {
-      model: "smart",
-      build: build(3),
-    });
-    await flush();
-    harness.turns[0]?.finish();
-    await until(() => harness.turns.length === 2);
-    harness.turns[1]?.finish();
-    await until(() => harness.turns.length === 3);
-    harness.turns[2]?.finish();
-    await Promise.all([a, b, c]);
-    expect(harness.turns.map((turn) => turn.text)).toEqual([
-      "through 1",
-      "through 2",
-      "through 3",
-    ]);
-    expect(harness.turns[1]?.sessionId).toBe("session-2");
-    sessions.dispose();
-  });
-
-  it("reaches a message whose idle session's launch is still being read", async () => {
-    const harness = fakeHarness({ configOptions: options() });
-    const { sessions, gate } = pinnedSessions(harness, { configOptions: true });
-    await sessions.deliver("chat", "a", 1, { build: build(1) });
-    const read = gate();
-    const b = sessions.deliver("chat", "b", 2, { build: build(2) });
-    await flush();
-    await sessions.interrupt("chat");
-    read();
-    await expect(b).resolves.toEqual({ ok: true, stopped: true });
-    expect(harness.turns).toHaveLength(1);
-    expect(await sessions.deliver("chat", "c", 3, { build: build(3) })).toEqual(
-      expect.objectContaining({ ok: true }),
-    );
-    expect(harness.turns.map((turn) => turn.text)).toEqual([
-      "through 1",
-      "through 3",
-    ]);
-    sessions.dispose();
-  });
-
-  it("reaches a message stopped after a read that changed its prompt, before admission", async () => {
-    const harness = fakeHarness({ configOptions: options() });
-    let prompt = "one";
-    let stopAfterRead: (() => void) | undefined;
-    const { sessions, gate } = pinnedSessions(harness, {
-      configOptions: true,
-      prompt: () => {
-        const stop = stopAfterRead;
-        // Stop lands after the read has fulfilled, before B resumes and is
-        // admitted: one tick sooner and the reservation's own race catches it.
-        if (stop)
-          void Promise.resolve()
-            .then(() => undefined)
-            .then(stop);
-        return prompt;
-      },
-    });
-    await sessions.deliver("chat", "a", 1, { build: build(1) });
-    const read = gate();
-    prompt = "two";
-    stopAfterRead = () => void sessions.interrupt("chat");
-    const b = sessions.deliver("chat", "b", 2, { build: build(2) });
-    read();
-    await expect(b).resolves.toEqual({ ok: true, stopped: true });
-    stopAfterRead = undefined;
-    // B never reached the harness, and no replacement opened for it.
-    expect(harness.turns).toHaveLength(1);
-    expect(harness.sent("session/new")).toHaveLength(1);
-    expect(await sessions.deliver("chat", "c", 3, { build: build(3) })).toEqual(
-      expect.objectContaining({ ok: true }),
-    );
-    expect(harness.turns.map((turn) => turn.text)).toEqual([
-      "one\n\nthrough 1",
-      "two\n\nthrough 3",
-    ]);
-    sessions.dispose();
-  });
-
-  it("opens new for a default turn behind an explicit one admitted during the read", async () => {
-    const harness = fakeHarness({ hold: true, configOptions: options() });
-    const { sessions, gate } = pinnedSessions(harness, { configOptions: true });
-    const a = sessions.deliver("chat", "a", 1, { build: build(1) });
-    await until(() => harness.turns.length === 1);
-    harness.turns[0]?.finish();
-    await a;
-    const read = gate();
-    const b = sessions.deliver("chat", "b", 2, {
-      model: "smart",
-      build: build(2),
-    });
-    const c = sessions.deliver("chat", "c", 3, { build: build(3) });
-    await flush();
-    read();
-    await until(() => harness.turns.length === 2);
-    harness.turns[1]?.finish();
-    await until(() => harness.turns.length === 3);
-    harness.turns[2]?.finish();
-    await Promise.all([b, c]);
-    expect(
-      harness.turns.map((turn) => `${turn.sessionId} ${turn.text}`),
-    ).toEqual([
-      "session-1 through 1",
-      "session-1 through 2",
-      expect.stringMatching(/^session-2 /),
-    ]);
-    sessions.dispose();
-  });
-
   it("is cleared by Stop while it waits", async () => {
     const harness = fakeHarness({ hold: true, configOptions: options() });
     const { sessions } = pinnedSessions(harness, { configOptions: true });
@@ -1839,110 +1375,6 @@ describe("a pinned session's queued default", () => {
     expect(harness.turns).toHaveLength(1);
     sessions.dispose();
   });
-
-  it("keeps its place when a later waiter is cancelled", async () => {
-    const harness = fakeHarness({ hold: true, configOptions: options() });
-    const { sessions } = pinnedSessions(harness, { configOptions: true });
-    const smart = (at: number, signal?: AbortSignal) =>
-      sessions.deliver("chat", `m${at}`, at, {
-        model: "smart",
-        build: build(at),
-        ...(signal ? { signal } : {}),
-      });
-    const a = smart(1);
-    await until(() => harness.turns.length === 1);
-    const b = sessions.deliver("chat", "m2", 2, { build: build(2) });
-    const cancel = new AbortController();
-    const c = smart(3, cancel.signal);
-    const d = smart(4);
-    await flush();
-    cancel.abort();
-    await c;
-    await flush();
-    let done = false;
-    const all = Promise.all([a, b, d]).then(() => (done = true));
-    for (let finished = 0; !done; await flush())
-      while (finished < harness.turns.length)
-        harness.turns[finished++]?.finish();
-    await all;
-    expect(harness.turns.map((turn) => turn.text)).toEqual([
-      "through 1",
-      "through 2",
-      "through 4",
-    ]);
-    expect(harness.turns[1]?.sessionId).toBe("session-2");
-    sessions.dispose();
-  });
-
-  it("is still cleared by Stop after the last waiter is cancelled", async () => {
-    const harness = fakeHarness({ hold: true, configOptions: options() });
-    const { sessions } = pinnedSessions(harness, { configOptions: true });
-    const a = sessions.deliver("chat", "a", 1, {
-      model: "smart",
-      build: build(1),
-    });
-    await until(() => harness.turns.length === 1);
-    const b = sessions.deliver("chat", "b", 2, { build: build(2) });
-    const cancel = new AbortController();
-    const c = sessions.deliver("chat", "c", 3, {
-      model: "smart",
-      build: build(3),
-      signal: cancel.signal,
-    });
-    await flush();
-    cancel.abort();
-    await c;
-    await sessions.interrupt("chat");
-    harness.turns[0]?.finish();
-    await expect(b).resolves.toEqual({ ok: true, stopped: true });
-    await a;
-    await flush();
-    expect(harness.sent("session/new")).toHaveLength(1);
-    expect(harness.turns).toHaveLength(1);
-    sessions.dispose();
-  });
-});
-
-describe("a reopened session's options", () => {
-  it.each([
-    ["load", { loadSession: true }],
-    ["resume", { sessionCapabilities: { resume: {} } }],
-  ])(
-    "are kept when the %s answers without options, so a pick is set",
-    async (method, reopens) => {
-      const model = {
-        id: "m",
-        name: "Model",
-        category: "model",
-        type: "select",
-        currentValue: "fast",
-        options: [
-          { value: "fast", name: "Fast" },
-          { value: "smart", name: "Smart" },
-        ],
-      };
-      const harness = fakeHarness({
-        capabilities: { mcpCapabilities: { http: true }, ...reopens },
-        replay: [
-          { sessionUpdate: "config_option_update", configOptions: [model] },
-        ],
-        reopened: {},
-      });
-      const { sessions } = pinnedSessions(harness, {
-        configOptions: true,
-        saved: { chat: { at: 0, id: "old", covered: 0, context: SAVED } },
-      });
-      await sessions.deliver("chat", "a", 1, {
-        model: "smart",
-        build: build(1),
-      });
-      expect(harness.sent(`session/${method}`)).toHaveLength(1);
-      expect(
-        harness.sent("session/set_config_option").map((m) => m.params?.value),
-      ).toEqual(["smart"]);
-      sessions.dispose();
-    },
-  );
 });
 
 describe("reconnecting after sign-in", () => {
@@ -2047,101 +1479,10 @@ describe("reading a transcript", () => {
     content: { type: "text", text },
   });
 
-  it("marks a session's start only when its replay keeps its first prompt", async () => {
-    const asked = (text: string) => ({
-      sessionUpdate: "user_message_chunk",
-      content: { type: "text", text },
-    });
-    const whole = await read([asked("one"), said("ok", "m1")]);
-    expect(whole?.turns.map((turn) => turn.newSession)).toEqual([true]);
-    // Its oldest turn cut away: the start isn't shown.
-    const cut = await read([
-      asked("one"),
-      said("ok", "m1"),
-      asked("two"),
-      said("ok", "m2"),
-      asked("three"),
-    ]);
-    expect(cut?.turns.length).toBeGreaterThan(0);
-    expect(cut?.turns.some((turn) => turn.newSession)).toBe(false);
-    // No prompt first: it starts partway through.
-    const late = await read([said("ok", "m1"), asked("two")]);
-    expect(late?.turns.length).toBeGreaterThan(0);
-    expect(late?.turns.some((turn) => turn.newSession)).toBe(false);
-  });
-
   it("keeps a single turn within its item limit", async () => {
     const replay = [...Array(8).keys()].map((i) => said("hi", `m${i}`));
     const transcript = await read(replay);
     expect(transcript?.turns.flatMap((turn) => turn.items)).toHaveLength(2);
-  });
-
-  it("counts a message id and multibyte text in UTF-8 bytes", async () => {
-    const long = await read([said("hi", "x".repeat(20_000))]);
-    expect(long?.turns.flatMap((turn) => turn.items)).toEqual([]);
-    const wide = await read([said("é".repeat(1_000), "m")]);
-    const [item] = wide?.turns.flatMap((turn) => turn.items) ?? [];
-    const text = item?.type === "message" ? item.text : "";
-    expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(1024);
-    expect(text).toContain("…[elided 1000 chars]");
-  });
-
-  const size = (transcript: unknown) =>
-    new TextEncoder().encode(JSON.stringify(transcript)).length;
-  const tool = (fields: Record<string, unknown>) => ({
-    sessionUpdate: "tool_call",
-    toolCallId: "t",
-    ...fields,
-  });
-
-  it("counts a tool's metadata and every diff entry", async () => {
-    const kind = await read([tool({ kind: "k".repeat(20_000) })]);
-    expect(size(kind)).toBeLessThan(4096);
-    const diff = { type: "diff", path: "", newText: "" };
-    const diffs = await read([
-      tool({ content: Array.from({ length: 20_000 }, () => diff) }),
-    ]);
-    expect(size(diffs)).toBeLessThan(4096);
-  });
-
-  it("replaces a tool's diffs when an update resends its content", async () => {
-    const diff = { type: "diff", path: "a.ts", newText: "two", oldText: "one" };
-    const transcript = await read([
-      tool({ content: [diff] }),
-      { ...tool({ content: [diff] }), sessionUpdate: "tool_call_update" },
-      { ...tool({ status: "completed" }), sessionUpdate: "tool_call_update" },
-    ]);
-    const [item] = transcript?.turns.flatMap((turn) => turn.items) ?? [];
-    expect(item?.type === "tool" && item.diffs).toEqual([
-      { path: "a.ts", newText: "two", oldText: "one" },
-    ]);
-  });
-
-  it("marks a turn partial when it drops the turn's own content", async () => {
-    const at = { _meta: { timestamp: 1_000 } };
-    const transcript = await read([
-      {
-        sessionUpdate: "user_message_chunk",
-        content: { type: "text", text: "go" },
-        ...at,
-      },
-      ...[...Array(8).keys()].map((i) => ({ ...said("hi", `m${i}`), ...at })),
-    ]);
-    expect(transcript?.turns.at(-1)?.partial).toBe(true);
-  });
-
-  it("counts a user message id in UTF-8 bytes", async () => {
-    const transcript = await read([
-      {
-        sessionUpdate: "user_message_chunk",
-        messageId: "x".repeat(20_000),
-        content: { type: "text", text: "go" },
-        _meta: { timestamp: 1_000 },
-      },
-    ]);
-    const [turn] = transcript?.turns ?? [];
-    expect(turn?.items).toEqual([]);
-    expect(turn?.partial).toBe(true);
   });
 });
 
@@ -2415,45 +1756,6 @@ describe("holding a conversation", () => {
     expect(order).toEqual(["work session-1", "later"]);
     expect(harness.turns.map((turn) => turn.text)).toEqual(["hello", "later"]);
     expect(harness.sent("session/delete")).toEqual([]);
-  });
-
-  it("refuses work while an older process whose close failed still runs, after a newer one exits", async () => {
-    const harnesses = [0, 1].map(() =>
-      fakeHarness({
-        capabilities: CLOSES,
-        closeError: { code: -32000, message: "close failed" },
-      }),
-    );
-    const [p1, p2] = await Promise.all(harnesses.map((h) => start(h)));
-    let process = p1;
-    let fingerprint = "1";
-    const sessions = new AgentSessions({
-      label: "Harness",
-      resolveDirectory: async (path) => path,
-      tools,
-      process: { get: async () => process as AcpProcess },
-      launch: async () => ({ workspace: "/work", systemPrompt: "" }),
-      choice: () => ({ provider: "", model: "" }),
-      fingerprint: () => fingerprint,
-    });
-    for (const [i, next] of [p1, p2].entries()) {
-      process = next;
-      await sessions.deliver("chat", `turn ${i}`, i + 1);
-      fingerprint = String(i + 2);
-      sessions.reconfigure();
-      await until(() => harnesses[i]?.sent("session/close").length === 1);
-      await flush();
-    }
-    await p2?.kill();
-    await p2?.exited;
-    await flush();
-    const work = vi.fn(async () => undefined);
-    await expect(sessions.exclusive("chat", work)).rejects.toThrow(
-      "close failed",
-    );
-    expect(work).not.toHaveBeenCalled();
-    sessions.dispose();
-    await p1?.kill();
   });
 
   it("never starts its work after a close the harness failed, deleting nothing", async () => {

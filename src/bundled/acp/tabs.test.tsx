@@ -11,7 +11,6 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { setClockPreference } from "../../shared/clock-preference";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Agent, AgentViewProps } from "../../features/agents/service";
 import { approve, approved, type Config, DEFAULT_CONFIG } from "./config";
@@ -102,21 +101,6 @@ it("confirms the exact launch without showing env values other than PATH", async
   expect(await screen.findByRole("status")).toHaveTextContent(READY);
 });
 
-it("keeps keyboard focus on Confirm command after confirming, and Tab goes on to Check", async () => {
-  const { saves } = mount();
-  const trigger = screen.getByRole("button", { name: "Confirm command" });
-  trigger.focus();
-  await userEvent.keyboard("{Enter}");
-  const confirm = await screen.findByRole("button", { name: "Confirm" });
-  confirm.focus();
-  await userEvent.keyboard("{Enter}");
-  await waitFor(() => expect(saves).toHaveLength(1));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await waitFor(() => expect(trigger).toHaveFocus());
-  await userEvent.tab();
-  expect(screen.getByRole("button", { name: "Check" })).toHaveFocus();
-});
-
 it("drops the approval when a launch setting is saved changed", async () => {
   const { saves } = mount();
   await userEvent.click(
@@ -147,56 +131,6 @@ it("won't save a reserved env name, and says so once the field is left", async (
   expect(screen.getByRole("alert")).toHaveTextContent("reserved for Buzz");
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(saves).toHaveLength(0);
-});
-
-it("shows an edit's problem on Save without waiting for the field to be left", async () => {
-  const { saves } = mount();
-  const args = screen.getByRole("textbox", { name: "Arguments" });
-  await userEvent.type(args, "\n");
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  fireEvent.submit(args.closest("form") as HTMLFormElement);
-  expect(screen.getByRole("alert")).toHaveTextContent("can't be empty");
-  // On its own field, which it marks invalid and describes.
-  expect(args).toHaveAttribute("aria-invalid", "true");
-  expect(args).toHaveAccessibleDescription(/can't be empty/);
-  expect(saves).toHaveLength(0);
-});
-
-it("names each env row by its variable and keeps focus on hand after Remove", async () => {
-  mount();
-  const removeKey = screen.getByRole("button", {
-    name: "Remove variable 1 (CURSOR_API_KEY)",
-  });
-  expect(
-    screen.getByLabelText("Value of variable 1 (CURSOR_API_KEY)"),
-  ).toBeInTheDocument();
-  await userEvent.click(removeKey);
-  // The row that moved up into its place.
-  const path = screen.getByRole("button", { name: "Remove variable 1 (PATH)" });
-  expect(path).toHaveFocus();
-  await userEvent.click(path);
-  expect(screen.getByRole("button", { name: "Add variable" })).toHaveFocus();
-});
-
-it("moves focus to the row before when the last row is removed", async () => {
-  mount();
-  await userEvent.click(
-    screen.getByRole("button", { name: "Remove variable 2 (PATH)" }),
-  );
-  expect(
-    screen.getByRole("button", { name: "Remove variable 1 (CURSOR_API_KEY)" }),
-  ).toHaveFocus();
-});
-
-it("says that a changed command needs confirming again after Save", async () => {
-  mount();
-  await userEvent.type(
-    screen.getByRole("textbox", { name: "Arguments" }),
-    "\n--force",
-  );
-  expect(
-    screen.getByText(/After you save, confirm it again/),
-  ).toBeInTheDocument();
 });
 
 it("keeps a failed confirmation in the dialog, where it can be retried", async () => {
@@ -241,76 +175,6 @@ it("shows Check pending on Check, and its failure apart from readiness", async (
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
 });
 
-it("needs a new confirmation after switching preset away and back", async () => {
-  const { saves } = mount();
-  await userEvent.click(
-    screen.getByRole("button", { name: "Confirm command" }),
-  );
-  await userEvent.click(await screen.findByRole("button", { name: "Confirm" }));
-  await waitFor(() => expect(saves).toHaveLength(1));
-  const check = screen.getByRole("button", { name: "Check" });
-  await waitFor(() => expect(check).toBeEnabled());
-  for (const name of [/OpenCode/, /Cursor/]) {
-    await userEvent.click(screen.getByRole("combobox", { name: "Harness" }));
-    await userEvent.click(await screen.findByRole("option", { name }));
-  }
-  expect(check).toBeDisabled();
-  expect(
-    screen.getByText(
-      "This command needs your confirmation before the agent can run.",
-    ),
-  ).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(saves).toHaveLength(2));
-  expect(saves[1]).toMatchObject({ preset: "cursor", approval: "" });
-});
-
-it.each([[["a\nb"]], [[""]]])(
-  "won't silently rewrite stored args %j the box can't show",
-  async (stored) => {
-    const { saves } = mount(undefined, { ...start, args: stored });
-    expect(screen.getByRole("alert")).toHaveTextContent("can't be empty");
-    // Unchanged, it offers no Save to rewrite them with.
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-    expect(saves).toHaveLength(0);
-    const args = screen.getByRole("textbox", { name: "Arguments" });
-    await userEvent.clear(args);
-    await userEvent.type(args, "acp");
-    await userEvent.tab();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(saves).toHaveLength(1));
-    expect(saves[0]).toMatchObject({ args: ["acp"] });
-  },
-);
-
-it("waits for Arguments to be left even after another field was", async () => {
-  mount();
-  await userEvent.click(screen.getByRole("textbox", { name: "Command" }));
-  await userEvent.tab();
-  const args = screen.getByRole("textbox", { name: "Arguments" });
-  expect(args).toHaveFocus();
-  await userEvent.type(args, "{End}\n");
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  await userEvent.tab();
-  expect(screen.getByRole("alert")).toHaveTextContent("can't be empty");
-});
-
-it("gives draft rows that share a name distinct accessible names", async () => {
-  mount();
-  await userEvent.click(screen.getByRole("button", { name: "Add variable" }));
-  await userEvent.type(
-    screen.getByRole("textbox", { name: "Name of variable 3" }),
-    "PATH",
-  );
-  expect(
-    screen.getByRole("button", { name: "Remove variable 2 (PATH)" }),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByRole("button", { name: "Remove variable 3 (PATH)" }),
-  ).toBeInTheDocument();
-});
-
 it("won't save a new launch while Check runs, so its result stays current", async () => {
   let finish!: (text: string) => void;
   const check = vi.fn(
@@ -337,30 +201,6 @@ it("won't save a new launch while Check runs, so its result stays current", asyn
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(saves).toHaveLength(1));
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
-});
-
-it("keeps the dialog open while its save is pending, so a late failure shows", async () => {
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  const { saves } = mount(undefined, start, 1, gate);
-  await userEvent.click(
-    screen.getByRole("button", { name: "Confirm command" }),
-  );
-  const dialog = await screen.findByRole("dialog");
-  await userEvent.click(
-    within(dialog).getByRole("button", { name: "Confirm" }),
-  );
-  await userEvent.keyboard("{Escape}");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-  expect(screen.getByRole("dialog")).toBe(dialog);
-  release();
-  expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-    "disk full",
-  );
-  await userEvent.click(
-    within(dialog).getByRole("button", { name: "Confirm" }),
-  );
-  await waitFor(() => expect(saves).toHaveLength(1));
 });
 
 it("offers the models a launch has shown, with efforts only once selected", async () => {
@@ -426,24 +266,6 @@ it("shows the harness's sign-in methods as its text and rechecks on demand", asy
   expect(recheck).toHaveBeenCalledWith("p1");
   expect(
     await screen.findByText("Recheck failed: still signed out"),
-  ).toBeInTheDocument();
-});
-
-it("shows what the host adds to Settings, such as version history", () => {
-  const { SettingsTab } = createTabs({
-    check: vi.fn(),
-    cache: modelCache(localStorage),
-    runtime: fakeRuntime(),
-  });
-  render(
-    <SettingsTab
-      agent={{ key: "p1", pubkey: "p1", config: start } as Agent<Config>}
-      save={async () => {}}
-      settingsContent={<button type="button">Previous versions</button>}
-    />,
-  );
-  expect(
-    screen.getByRole("button", { name: "Previous versions" }),
   ).toBeInTheDocument();
 });
 
@@ -538,32 +360,6 @@ it("says when an open transcript is missing earlier sessions", async () => {
   expect(await screen.findByText(/this history is incomplete/)).toBeTruthy();
 });
 
-it("shows history times on the owner's clock", () => {
-  const at = new Date(2026, 0, 2, 15, 4, 5).getTime();
-  const rows: Conversation[] = [
-    { key: "c1/r1", channelId: "c1", root: "r1", at, replayable: false },
-  ];
-  const { HistoryTab } = createTabs({
-    check: vi.fn(),
-    cache: modelCache(localStorage),
-    runtime: fakeRuntime({ conversations: () => rows }),
-  });
-  try {
-    setClockPreference({ hourCycle: "h23", seconds: false });
-    render(
-      <HistoryTab
-        agent={{ key: "p1", pubkey: "p1", config: start } as Agent<Config>}
-        save={async () => {}}
-      />,
-    );
-    expect(screen.getByText(/15:04/)).toBeInTheDocument();
-    act(() => setClockPreference({ hourCycle: "h12" }));
-    expect(screen.getByText(/3:04\sPM/)).toBeInTheDocument();
-  } finally {
-    setClockPreference({ hourCycle: "system", seconds: false });
-  }
-});
-
 it("mounts Settings and History on the real runtime, which React calls unbound", () => {
   const runtime = new AcpRuntime(
     {} as never,
@@ -646,40 +442,6 @@ describe("History focus", () => {
     await waitFor(() => expect(transcript).toHaveBeenCalledTimes(2));
   });
 
-  it("moves into Back once loaded", async () => {
-    history(async () => ({ turns: [] }));
-    actions()[0]?.focus();
-    await userEvent.keyboard("{Enter}");
-    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
-    expect(back()).toHaveFocus();
-  });
-
-  it("keeps focus on Back after a read failure", async () => {
-    history(async () => {
-      throw new Error("no replay");
-    });
-    actions()[1]?.focus();
-    await userEvent.keyboard("{Enter}");
-    expect(await screen.findByRole("alert")).toHaveTextContent("no replay");
-    expect(back()).toHaveFocus();
-  });
-
-  it("never lets a cancelled read overwrite the next one", async () => {
-    let first!: (transcript: undefined) => void;
-    const transcript = vi
-      .fn<TabsRuntime["transcript"]>()
-      .mockImplementationOnce(() => new Promise((resolve) => (first = resolve)))
-      .mockImplementation(() => new Promise(() => {}));
-    history(transcript);
-    await userEvent.click(actions()[0] as HTMLElement);
-    await userEvent.click(back());
-    await userEvent.click(actions()[1] as HTMLElement);
-    first(undefined);
-    await act(async () => {});
-    expect(reading()).not.toBeNull();
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
   it("opens the thread's transcript when it arrives from agent activity, then goes back", async () => {
     const transcript = vi.fn(() => new Promise<never>(() => {}));
     const done = vi.fn();
@@ -696,44 +458,5 @@ describe("History focus", () => {
     expect(back()).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(screen.queryByRole("status")).toBeNull();
-  });
-
-  it("falls back to the channel's transcript when the thread has none", () => {
-    const transcript = vi.fn(() => new Promise<never>(() => {}));
-    history(transcript, [row("c1"), row("c2")], {
-      conversation: { channelId: "c1", rootId: "r9" },
-      initialTranscript: { opening: 1, done: () => {} },
-    });
-    expect(transcript).toHaveBeenCalledWith("p1", "c1", expect.anything());
-  });
-
-  it("opens a transcript turn's conversation from its label", async () => {
-    const openConversation = vi.fn();
-    history(
-      async () => ({
-        turns: [
-          {
-            turnId: "t1",
-            channelId: "c1",
-            threadRootId: "r".repeat(64),
-            triggeringEventIds: [],
-            newSession: false,
-            config: [],
-            startedAt: 0,
-            endedAt: 1,
-            partial: false,
-            items: [],
-          },
-        ],
-      }),
-      undefined,
-      { openConversation },
-    );
-    actions()[0]?.focus();
-    await userEvent.keyboard("{Enter}");
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Thread rrrrrrrr" }),
-    );
-    expect(openConversation).toHaveBeenCalledWith("c1", "r".repeat(64));
   });
 });

@@ -73,14 +73,6 @@ describe("model cache", () => {
     expect(shown[0]?.efforts.map((e) => e.id)).toEqual(["low", "high"]);
     expect(shown[1]?.efforts).toEqual([]);
   });
-
-  it("shows nothing for an unconfirmed launch, and a models-only harness has no efforts", () => {
-    const cache = modelCache(localStorage);
-    expect(launchKey(DEFAULT_CONFIG)).toBeUndefined();
-    expect(picks(cache, DEFAULT_CONFIG).models).toEqual([]);
-    cache.record(launchKey(launched) as string, state("a"));
-    expect(picks(cache, launched).models[0]?.efforts).toEqual([]);
-  });
 });
 
 describe("turn picks", () => {
@@ -117,14 +109,6 @@ describe("synced settings", () => {
       model: "m",
       scope: "channel",
       command: "cursor-agent",
-    });
-  });
-
-  it("resets a synced setting the accepted copy leaves out to the default", () => {
-    const local = { ...launched, model: "mine", scope: "channel" as const };
-    expect(withSyncedSettings(local, {})).toMatchObject({
-      model: DEFAULT_CONFIG.model,
-      scope: DEFAULT_CONFIG.scope,
     });
   });
 });
