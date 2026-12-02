@@ -14,6 +14,10 @@ import {
   type MessageComposerProps,
 } from "../messages/MessageComposer";
 import { MessageRow, type MessageRowProps } from "../messages/MessageRow";
+import {
+  PluginMessageBody,
+  type MessageBodyProps,
+} from "../messages/PluginMessageBody";
 import { ReplyBranch } from "../messages/ReplyBranch";
 import { ReplySummary } from "../messages/ReplySummary";
 import {
@@ -142,6 +146,9 @@ export type Conversation = {
     Conversation: (props: EmbeddedConversationProps) => ReactNode;
     Composer: (props: Omit<MessageComposerProps, "extensions">) => ReactNode;
     Message: (props: Omit<MessageRowProps, "extensions">) => ReactNode;
+    /** A message's body without its row: the plugin renderer that claims it,
+     * or host Markdown with inline, link and code block renderers. */
+    MessageBody: (props: MessageBodyProps) => ReactNode;
     /** Controlled native reply grouping for caller-owned retained readers. */
     ReplyBranch: typeof ReplyBranch;
     /** Native reply summary from the caller's count and participant facts. */
@@ -378,6 +385,9 @@ export class ConversationService extends Service implements Conversation {
       ),
       Message: (props: Omit<MessageRowProps, "extensions">) => (
         <MessageRow {...props} extensions={this} />
+      ),
+      MessageBody: (props: MessageBodyProps) => (
+        <PluginMessageBody {...props} extensions={this} />
       ),
       ReplyBranch,
       ReplySummary,

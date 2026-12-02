@@ -82,8 +82,8 @@ Each line is the main call. Read the types for every field.
 | `panels` | A side panel for a link or target | `ctx.panels.register({ id, title, matches(target), component })` |
 | `settingsCards` | A Settings destination | `ctx.settingsCards.register({ id, title, component })`. The host supplies navigation and the column, not a heading. |
 | `accountActions` | An account menu entry | `ctx.accountActions.register({ id, title, component })` |
-| `sidebarSections` (optional) | A Team sidebar section | `register({ version: 1, id, title, icon, rows, select })` |
-| `conversation` | Composer and message UI | `registerAccessory`, `registerMessage`, `registerMessageAction`, `registerLink`, `registerLinkPreview` (a link-preview renderer that needs setup first adds `status()`, `subscribe(listener)` and `settings`, its Settings card id; while `status()` is `"needs-setup"` the host draws a card that opens that Settings card), `registerSendGate`, and host components under `ctx.conversation.ui` (Markdown, DocumentEditor, ImageViewer, MembersDialog, Workspace, NewChat) |
+| `sidebarSections` (optional) | A sidebar card, below | `registerCard({ id, title, component, icon?, actions? })`, or `register({ version: 1, id, title, icon, rows, select })` for a card of rows |
+| `conversation` | Composer and message UI | `registerAccessory`, `registerMessage`, `registerMessageAction`, `registerLink`, `registerLinkPreview` (a link-preview renderer that needs setup first adds `status()`, `subscribe(listener)` and `settings`, its Settings card id; while `status()` is `"needs-setup"` the host draws a card that opens that Settings card), `registerSendGate`, and host components under `ctx.conversation.ui` (Markdown, MessageBody for a message's body without its row, with an optional `lines` clamp, DocumentEditor, ImageViewer, MembersDialog, Workspace) |
 | `agents` | Agent tools and instructions | `ctx.agents.addTool({ name, description, inputSchema, call })`; `addInstructions({ id, text })`; `wake`; hooks need `host.agentHooks` |
 | `shortcuts` | Key bindings | `ctx.shortcuts.register({ id, title, binding, run })` |
 | `navigation` | Open a destination | `await ctx.navigation.open({ version: 1, kind: "plugin", pluginId, pageId? })` |
@@ -282,6 +282,23 @@ Other grants (`mcp`, `managedFiles`, `publicImages`, `publicPages`, `agentHooks`
   while the panel is mounted. Keep the actions array stable across renders.
 - For `ctx.agents.ui.Transcript`, set `endedAt` on a finished turn, or supply `outcome` if its end time is unknown. Use `at: 0` for an unknown item timestamp. Omit `completedAt` when a tool's start time is unknown.
 
+## Sidebar cards
+
+A card appears in a community's sidebar. Buzz draws its frame: title, icon,
+header `actions`, collapse, dragging it into place, and a Retry when the body
+throws. Your `component` draws only the body. Check that `registerCard` exists
+first; older hosts have only `register`.
+
+The body gets `target`, what the sidebar has open; `open(destination)`, which
+opens it and reports a failure in the card's header; `active()`; and `Row`,
+Buzz's own sidebar row (`label`, `icon?`, `trailing?`, `destination`). Use
+`Row` for anything that opens somewhere, so it looks, selects and accepts
+dragged files like every other row. Draw anything else your own way with host
+tokens. A card is as tall as its body up to a limit, and a taller body
+scrolls inside the card.
+
+`register` is a shorthand for a card whose body lists `rows` with `Row`.
+
 ## Solo draft titles
 
 `SoloRegionSource.draftHeader(binding, input)` can label a native Solo draft.
@@ -290,6 +307,13 @@ for inputs and label bounds. Empty output keeps “New chat”; failed or invali
 output also shows a notice. Labels grant no destination or parent authority.
 The full path is readable in Chat settings, including when the title is clipped.
 Channel panels can use `panels.useTabTitle`.
+
+## Embedded New chat
+
+Pass the page's navigation visit and any initial workspace or agent to
+`ctx.conversation.ui.NewChat`. Drafts are shared with Messages. On confirmation,
+`onCreated` reports the chat ID and workspace chosen at Send. Wait for the chat
+and any requested filing before opening it. If `NewChat` is absent, use Messages' `solo-draft` route.
 
 ## Common mistakes
 
@@ -301,9 +325,3 @@ Channel panels can use `panels.useTabTitle`.
 - Expecting `plugin_reload` to apply a `manifest.host` change.
 - Invalid ids, or an unknown manifest key.
 - Expecting React state to survive a reload, or a dragged-in folder to be reloadable.
-
-### Embedded New chat
-
-`ctx.conversation.ui.NewChat` is optional. Pass the page's dedicated `navigation` visit and, optionally, `initialWorkspaceId` and `initialAgentPubkey`. Buzz renders its ordinary Solo editor, using the same saved draft slot as Messages for the launch workspace. Only one editor writes that slot in a window. The page owns Back and placement; leaving a written draft keeps it under Buzz's normal draft rules.
-
-`onCreated({ channelId, requestedWorkspaceId })` fires once when the create is confirmed for the live visit. The workspace is the choice at Send, which may differ from the initial value. Creation, roster visibility, workspace filing and first-message delivery are separate: wait for the joined chat and confirmed filing before opening a `Workspace`. Refused creation uses Buzz's native draft recovery. Older hosts without `NewChat` can open the Messages `solo-draft` route.
