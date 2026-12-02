@@ -2744,7 +2744,6 @@ export class CodexRuntime {
     const communityLane =
       settings.scope === "community" ? laneFor(entry, key, true) : undefined;
     const activeCommunityTurn = communityLane?.active;
-    const queuedCommunityTurn = communityLane?.queued.at(-1);
     const steerableCommunityTurn =
       activeCommunityTurn &&
       !activeCommunityTurn.finished &&
@@ -2756,21 +2755,17 @@ export class CodexRuntime {
         : undefined;
     // A follow-up can steer across the shared session unless its conversation
     // already has a turn waiting. Keep that conversation's inputs in order.
-    const nextCommunityTurn = steerableCommunityTurn
-      ? communityLane?.queued
-          .slice()
-          .reverse()
-          .find(
-            ({ request: queued }) =>
-              queued.conversation.channelId ===
-                request.conversation.channelId &&
-              queued.replyRoot === request.replyRoot,
-          )
-      : queuedCommunityTurn;
+    const nextCommunityTurn = communityLane?.queued
+      .slice()
+      .reverse()
+      .find(
+        ({ request: queued }) =>
+          queued.conversation.channelId === request.conversation.channelId &&
+          queued.replyRoot === request.replyRoot,
+      );
     const steerActive = nextCommunityTurn ? undefined : steerableCommunityTurn;
     const incomingGateway = gatewayMark(request.gateway, !!communityLane);
-    const communityTarget =
-      nextCommunityTurn?.request ?? activeCommunityTurn?.reply;
+    const communityTarget = nextCommunityTurn?.request ?? steerActive?.reply;
     const targetGateway = nextCommunityTurn
       ? gatewayMark(nextCommunityTurn.request.gateway, true)
       : activeCommunityTurn?.gateway;
@@ -2783,8 +2778,6 @@ export class CodexRuntime {
     const queueCommunity =
       communityLane &&
       (!communityTarget ||
-        (!nextCommunityTurn &&
-          (activeCommunityTurn?.finished || activeCommunityTurn?.stopped)) ||
         communityLane.voice ||
         communityLane.voiceOpening ||
         communityTarget.unaddressed ||

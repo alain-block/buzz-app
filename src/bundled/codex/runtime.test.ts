@@ -11994,6 +11994,48 @@ it("runs an unaddressed wake in the community session without inheriting a posti
   await expect(once).resolves.toEqual({ ok: true });
 });
 
+it("joins only the matching queued conversation while a finished turn releases its thread", async () => {
+  const f = fixture();
+  const base = f.delivery("Check status");
+  const { config } = scoped(base);
+  const delivery = (text: string, channelId: string) => ({
+    ...f.delivery(text),
+    channelId,
+    config,
+  });
+  await f.runtime.run({ ...base, config });
+  await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
+  const cleanup = deferred<void>();
+  f.held.set("thread/unsubscribe", cleanup.promise);
+  await f.complete(0, "");
+  await vi.waitFor(() =>
+    expect(f.sent.some((wire) => wire.method === "thread/unsubscribe")).toBe(
+      true,
+    ),
+  );
+  await f.runtime.run(delivery("Work in the first chat", "first"));
+  await f.runtime.run(delivery("Work in the second chat", "second"));
+  await f.runtime.run(delivery("Follow up in the first chat", "first"));
+  await f.runtime.run(delivery("Work in a third chat", "third"));
+
+  cleanup.resolve();
+  await vi.waitFor(() => {
+    expect(inputText(f.starts()[1])).toContain("Work in the first chat");
+    const steer = f.sent.find((wire) => wire.method === "turn/steer");
+    expect(inputText(steer)).toContain("Follow up in the first chat");
+    expect(steer?.params).toMatchObject({ expectedTurnId: "turn-2" });
+  });
+  await f.complete(1);
+  await vi.waitFor(() =>
+    expect(inputText(f.starts()[2])).toContain("Work in the second chat"),
+  );
+  await f.complete(2);
+  await vi.waitFor(() =>
+    expect(inputText(f.starts()[3])).toContain("Work in a third chat"),
+  );
+  await f.complete(3);
+});
+
 it("restores the saved community session from a different channel", async () => {
   const first = fixture();
   const base = first.delivery("first");
