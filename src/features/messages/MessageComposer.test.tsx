@@ -6325,22 +6325,38 @@ it("keeps New chat on its loading gate after a confirmed read", async () => {
     disabled: false,
     submit: vi.fn(),
   };
-  const { mountChat } = soloModelPreferenceHarness();
+  const { mountChat, write } = soloModelPreferenceHarness();
   const cold = mountChat("channel", { submission });
   await choicesLoaded();
   cold.unmount();
   const reads = deferred<void>();
   held = reads;
   const again = mountChat("channel", { submission });
-  expect(
+  const busy = () =>
     again
       .input()
       .closest("form")
-      ?.querySelector('.buzz-loading-region[aria-busy="true"]'),
-  ).not.toBeNull();
+      ?.querySelector('.buzz-loading-region[aria-busy="true"]');
+  expect(busy()).not.toBeNull();
   held = undefined;
   await act(async () => reads.resolve());
   await choicesLoaded();
+
+  // A save in another chat rereads the picks. Keyboard Send stays refused.
+  await write(again, "Start");
+  const rereads = deferred<void>();
+  held = rereads;
+  act(() => {
+    writeView("scope", "solo:model-picks:other-chat", {
+      [first.pubkey]: { model: "fast", type: "test/agent" },
+    });
+  });
+  await waitFor(() => expect(busy()).not.toBeNull());
+  fireEvent.keyDown(again.input(), { key: "Enter", ctrlKey: true });
+  held = undefined;
+  await act(async () => rereads.resolve());
+  await choicesLoaded();
+  expect(submission.submit).not.toHaveBeenCalled();
 });
 
 it.each(["readable", "unreadable"])(

@@ -3324,11 +3324,12 @@ function Composer({
         return;
       }
     }
-    // Picks shown from a copy wait for this mount's read. A newer version
-    // stops Send, so the user sees the new picks before they are sent.
+    // Picks shown from a saved chat's copy wait for this mount's read. A newer
+    // version stops Send, so the user sees the new picks before they are sent.
+    // New chat never shows a copy; its rereads stay on the missing-revision guard.
     const shownPicksVersion = committedPicks.current.revision;
     if (
-      stickyPicks &&
+      reusePicks &&
       shownPicksVersion !== undefined &&
       pendingPickRead.current
     ) {
