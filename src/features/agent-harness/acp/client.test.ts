@@ -1183,6 +1183,28 @@ describe("a pinned session's launch generation", () => {
 
 describe("shutdown after a pinned session is retired or not resumed", () => {
   const closing = { resume: {}, close: {} };
+  it("opens new rather than resume a retired session whose close is pending", async () => {
+    const harness = fakeHarness({
+      holdClose: true,
+      capabilities: {
+        mcpCapabilities: { http: true },
+        sessionCapabilities: closing,
+      },
+    });
+    const { sessions, settings, records } = pinnedSessions(harness);
+    await sessions.deliver("chat", "a", 1, { build: build(1) });
+    expect(records.get("chat")?.id).toBe("session-1");
+    settings.localKey = "b";
+    sessions.reconfigure();
+    await until(() => harness.closes.length === 1);
+    await sessions.deliver("chat", "b", 2, { build: build(2) });
+    // Its late close must not unload the session B runs on.
+    expect(harness.sent("session/resume")).toEqual([]);
+    expect(harness.sent("session/new")).toHaveLength(2);
+    harness.closes[0]?.();
+    sessions.dispose();
+  });
+
   it("closes a busy retired session at once, releasing its hold once", async () => {
     const harness = fakeHarness({
       hold: true,
@@ -1231,6 +1253,27 @@ describe("Stop after a pinned session is retired", () => {
     expect(cancelled(harness).sort()).toEqual(["session-1", "session-2"]);
     for (const turn of harness.turns) turn.finish();
     await Promise.all([a, b]);
+    sessions.dispose();
+  });
+
+  it("stops every message waiting on a session that is still opening", async () => {
+    const harness = fakeHarness({ cancels: true });
+    const { sessions, holds, gate } = pinnedSessions(harness);
+    const opened = gate();
+    const a = sessions.deliver("channel", "a", 1);
+    await until(() => holds.length === 1);
+    const b = sessions.deliver("channel", "b", 2);
+    const c = sessions.deliver("channel", "c", 3);
+    await flush();
+    const stop = sessions.interrupt("channel");
+    opened();
+    await stop;
+    expect(await b).toEqual({ ok: true, stopped: true });
+    expect(await c).toEqual({ ok: true, stopped: true });
+    // Only the opening's own message reached the session.
+    expect(harness.turns.map((turn) => turn.text)).toEqual(["a"]);
+    for (const turn of harness.turns) turn.finish();
+    await a;
     sessions.dispose();
   });
 });
@@ -1334,6 +1377,32 @@ describe("a pinned session's queued default", () => {
     },
   ];
 
+  for (const pick of [{ model: "smart" }])
+    it(`opens new after a running turn on ${JSON.stringify(pick)}`, async () => {
+      const harness = fakeHarness({ hold: true, configOptions: options() });
+      const { sessions } = pinnedSessions(harness, { configOptions: true });
+      const a = sessions.deliver("chat", "a", 1, { ...pick, build: build(1) });
+      await until(() => harness.turns.length === 1);
+      const b = sessions.deliver("chat", "b", 2, {
+        build: async (from) => ({
+          text: `from ${from.at}`,
+          through: { at: 2, ids: ["e2"] },
+        }),
+      });
+      await flush();
+      harness.turns[0]?.finish();
+      await until(() => harness.turns.length === 2);
+      harness.turns[1]?.finish();
+      await Promise.all([a, b]);
+      // The default turn ran on a new session, rebuilt from its start.
+      expect(harness.sent("session/new")).toHaveLength(2);
+      expect(harness.turns[1]).toEqual(
+        expect.objectContaining({ sessionId: "session-2", text: "from -1" }),
+      );
+      expect(harness.sent("session/set_config_option")).toHaveLength(1);
+      sessions.dispose();
+    });
+
   it("queues default turns behind a default turn on the same session", async () => {
     const harness = fakeHarness({ hold: true, configOptions: options() });
     const { sessions } = pinnedSessions(harness, { configOptions: true });
@@ -1375,6 +1444,48 @@ describe("a pinned session's queued default", () => {
     expect(harness.turns).toHaveLength(1);
     sessions.dispose();
   });
+});
+
+describe("a reopened session's options", () => {
+  it.each([
+    ["load", { loadSession: true }],
+    ["resume", { sessionCapabilities: { resume: {} } }],
+  ])(
+    "are kept when the %s answers without options, so a pick is set",
+    async (method, reopens) => {
+      const model = {
+        id: "m",
+        name: "Model",
+        category: "model",
+        type: "select",
+        currentValue: "fast",
+        options: [
+          { value: "fast", name: "Fast" },
+          { value: "smart", name: "Smart" },
+        ],
+      };
+      const harness = fakeHarness({
+        capabilities: { mcpCapabilities: { http: true }, ...reopens },
+        replay: [
+          { sessionUpdate: "config_option_update", configOptions: [model] },
+        ],
+        reopened: {},
+      });
+      const { sessions } = pinnedSessions(harness, {
+        configOptions: true,
+        saved: { chat: { at: 0, id: "old", covered: 0, context: SAVED } },
+      });
+      await sessions.deliver("chat", "a", 1, {
+        model: "smart",
+        build: build(1),
+      });
+      expect(harness.sent(`session/${method}`)).toHaveLength(1);
+      expect(
+        harness.sent("session/set_config_option").map((m) => m.params?.value),
+      ).toEqual(["smart"]);
+      sessions.dispose();
+    },
+  );
 });
 
 describe("reconnecting after sign-in", () => {

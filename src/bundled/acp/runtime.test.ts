@@ -753,6 +753,40 @@ describe("AcpRuntime", () => {
     expect(fake.harnesses[0]?.turns[0]?.text).toContain("Prefers tabs.");
   });
 
+  describe("core memory", () => {
+    /** Two turns in one conversation, with core memory `before` then `after`
+     * when the second arrives. */
+    async function twoTurns(
+      before: string | null,
+      after: string | null,
+      options: Parameters<typeof fakeHarness>[0] = {},
+    ) {
+      let memory = before;
+      const config = await confirmed();
+      const { fake, deliver, sync } = setup(options, {
+        core: async () => memory,
+      });
+      sync(config);
+      const root = message("1", "@Opal one");
+      await deliver(root, config).run;
+      await vi.waitFor(() => expect(fake.harnesses[0]?.turns).toHaveLength(1));
+      // Changed meanwhile, from any conversation.
+      memory = after;
+      const reply = message("2", "@Opal two");
+      reply.tags.push(["e", root.id, "", "reply"]);
+      await deliver(reply, config).run;
+      return fake.harnesses[0] as NonNullable<(typeof fake.harnesses)[0]>;
+    }
+
+    it("reaches an open conversation at its next turn", async () => {
+      const harness = await twoTurns("Prefers tabs.", "Prefers spaces.");
+      await vi.waitFor(() => expect(harness.turns).toHaveLength(2));
+      expect(harness.turns[1]?.sessionId).not.toBe(harness.turns[0]?.sessionId);
+      expect(harness.turns[1]?.text).toContain("Prefers spaces.");
+      expect(harness.turns[1]?.text).not.toContain("Prefers tabs.");
+    });
+  });
+
   it("lists plugin-added tools, and reopens an idle session when they change", async () => {
     const tool = (name: string): AddedTool => ({
       name,
@@ -893,6 +927,23 @@ describe("AcpRuntime", () => {
       expect(turns).toHaveLength(3);
     });
 
+    it("answers a mention an earlier prompt showed only as context", async () => {
+      const config = await confirmed({ scope: "channel" });
+      const first = at(message("5", "@Opal first"), 105);
+      const tie = at(message("6", "@Opal same second"), 105);
+      const { fake, deliver, sync } = setup(
+        {},
+        { read: async () => [first, tie] },
+      );
+      sync(config);
+      await deliver(first, config).run;
+      await vi.waitFor(() => expect(fake.harnesses[0]?.turns).toHaveLength(1));
+      expect(fake.harnesses[0]?.turns[0]?.text).toContain("@Opal same second");
+      await flush(20);
+      await deliver(tie, config).run;
+      await vi.waitFor(() => expect(fake.harnesses[0]?.turns).toHaveLength(2));
+    });
+
     it("carries a failed late message into a later prompt, live and after a resume", async () => {
       const config = await confirmed({ scope: "channel" });
       const capabilities = {
@@ -948,6 +999,33 @@ describe("AcpRuntime", () => {
       );
       expect(harness?.turns[1]?.text).not.toContain("@Opal late b");
     });
+  });
+
+  it("stamps a pinned session's tool posts with its context size, in its own place", async () => {
+    const config = await confirmed({ scope: "channel" });
+    const { fake, deliver, sync, published } = setup({ hold: true });
+    sync(config);
+    const root = message("1", "@Opal one");
+    const a = message("2", "@Opal in one");
+    a.tags.push(["e", root.id, "", "root"]);
+    await deliver(a, config).run;
+    await vi.waitFor(() => expect(fake.harnesses[0]?.turns).toHaveLength(1));
+    const harness = fake.harnesses[0];
+    const sessionId = harness?.turns[0]?.sessionId ?? "";
+    harness?.update(sessionId, {
+      sessionUpdate: "usage_update",
+      used: 43_210,
+      size: 200_000,
+    });
+    await flush(5);
+    await harness?.mcp(sessionId, "tools/call", {
+      name: "send",
+      arguments: { text: "sized answer", audience: "everyone" },
+    });
+    const sent = published.find((item) => item.content === "sized answer");
+    expect(sent?.tags).toContainEqual(["buzz:context", "43210"]);
+    // The pinned session's own place: it answers in A's thread.
+    expect(sent?.tags).toContainEqual(["e", a.id, "", "reply"]);
   });
 
   it("acts with each conversation's own delivery handle", async () => {
@@ -1119,6 +1197,59 @@ describe("AcpRuntime", () => {
           : [],
     );
     expect(steps).toEqual(["b", "high", "prompt"]);
+  });
+
+  it("refuses a synced model the harness doesn't offer, unless the message picks one", async () => {
+    const config = await confirmed({ model: "gone" });
+    const { fake, runtime, deliver, sync, published, workingUntil } = setup({
+      configOptions: [
+        {
+          id: "model",
+          name: "Model",
+          category: "model",
+          type: "select",
+          currentValue: "a",
+          options: [{ value: "a", name: "a" }],
+        },
+      ],
+    });
+    sync(config);
+    const signal = new AbortController().signal;
+    const synced = { synced: { model: "gone" } };
+    await deliver(message("1", "@Opal think"), config, signal, synced).run;
+    await vi.waitFor(() => expect(published).toHaveLength(1));
+    expect(fake.harnesses[0]?.sent("session/prompt")).toEqual([]);
+    await expect(workingUntil.mock.calls[0]?.[0]).resolves.toMatchObject({
+      error: expect.stringContaining('synced model "gone"'),
+    });
+    // A watch or timer is checked the same way.
+    const wake = await runtime.runOnce({
+      delivery: {
+        agent: {
+          key: self,
+          pubkey: self,
+          name: "Opal",
+          owner: alice,
+          relay: "wss://acp.example",
+        },
+        config,
+        ...synced,
+      } as unknown as Delivery,
+      key: "timer",
+      signal,
+      prompt: async () => "wake",
+    });
+    expect(wake).toMatchObject({ ok: false });
+    expect(wake.error).toContain('synced model "gone"');
+    expect(fake.harnesses.flatMap((h) => h.turns)).toEqual([]);
+    // The message's own pick runs.
+    void deliver(message("2", "@Opal think"), config, signal, {
+      ...synced,
+      model: "a",
+    }).run;
+    await vi.waitFor(() =>
+      expect(fake.harnesses.flatMap((h) => h.turns)).toHaveLength(1),
+    );
   });
 
   it("sets and clears the sign-in state from a standalone turn", async () => {
