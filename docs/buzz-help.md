@@ -141,7 +141,10 @@ if that desktop app is up and running.
   different account** and **Back** after a sign-in that didn't work return to
   the invite instead of dropping it; with a key already on this computer, the
   invite's page also offers **Continue without signing in**, which opens Buzz
-  and its join dialog.
+  and its join dialog. If you quit before your identity is made, Buzz names
+  the community again for a day on its next launch. It keeps only the
+  community's address, not the invite code, so a community that needs one
+  asks for it when you join.
 - **While the browser is open.** Buzz shows **Continue in your browser** and
   carries on by itself when you finish there. **Open browser** opens the page
   again and **Cancel** returns to where you started. If Buzz stops waiting it shows **Finish in

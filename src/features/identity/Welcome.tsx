@@ -123,6 +123,11 @@ import {
 } from "./sign-in-requests";
 import { WelcomeBack } from "./WelcomeBack";
 import { WireframeScreen } from "./Wireframe";
+import {
+  heldCommunity,
+  holdCommunity,
+  releaseCommunity,
+} from "./held-community";
 
 /** How long a replaced key's sign-out may take to restart Buzz before setup says so. */
 const RESTART_WAIT_MS = 30_000;
@@ -412,6 +417,31 @@ export function Welcome({
     handle();
     return onSignInRequest(handle);
   }, [state.status]);
+  // The link first run holds while no identity exists, kept across a quit
+  // (`held-community.ts`): written whenever it changes, and removed once
+  // nothing is held, which is a decline, a typed address in its place, or a
+  // key made. Launch reads it back first, before the effect below offers any
+  // OS link, so a link opened since replaces it.
+  const holding =
+    state.status === "missing" && invited && finding ? finding : undefined;
+  const launched = useRef(false);
+  // Read once, when the saved identity's answer is known.
+  useEffect(() => {
+    if (launched.current || state.status === "loading") return;
+    launched.current = true;
+    if (state.status !== "missing") return releaseCommunity();
+    const kept = heldCommunity();
+    if (!kept) return;
+    setFinding(kept);
+    setInviteCode("");
+    setJoinAtOnce(false);
+    setInvited({ arrival: ++lookups.current });
+  }, [state.status]);
+  useEffect(() => {
+    if (!launched.current) return;
+    if (holding) holdCommunity(holding);
+    else releaseCommunity();
+  }, [holding]);
   // An OS invite link, offered by the deep-link owner (`invite-intent.ts`).
   // First run takes it only with nothing under way, in two places. Before
   // setup: no identity here and none being saved, setup idle and no sign-in
