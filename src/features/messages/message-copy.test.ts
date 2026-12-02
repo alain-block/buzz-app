@@ -116,6 +116,25 @@ it("does not guess edited, stripped, unsigned, or ambiguous mentions", () => {
     ),
   ).toBe(row.content);
 });
+it("parses nothing to copy a body that binds no names", () => {
+  // Over the cell budget: a body that binds names needs the GFM parse.
+  const content = `Hello @Morgan\n\n${table(73, 136)}`;
+  for (const change of [{ edited: true as const }, { mentions: [] }]) {
+    vi.mocked(fromMarkdown).mockClear();
+    expect(messageCopyText({ ...row, ...change, content }, profiles, [])).toBe(
+      content,
+    );
+    expect(fromMarkdown).not.toHaveBeenCalled();
+  }
+  // A signed reference alone binds the name.
+  expect(
+    messageCopyText(
+      { ...row, mentions: [], mentionReferences: [person] },
+      profiles,
+      [],
+    ),
+  ).toBe(`Hello [@Morgan](${profileTarget(person)})`);
+});
 it("copies an original-Buzz message link that opens with the recipient's community and thread hint", () => {
   const link = messageCopyLink(
     { ...row, threadRootId: "d".repeat(64) },

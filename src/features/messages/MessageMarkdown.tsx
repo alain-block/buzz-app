@@ -885,6 +885,24 @@ const parsedBodies = recentResults<ReactElement | null>(
   (key, body) =>
     2 + (body ? elementCount(body) : 0) + Math.ceil(key.length / 500),
 );
+const parsedBodyKey = (protectedContent: ProtectedContent) =>
+  JSON.stringify([
+    protectedContent.content,
+    protectedContent.prefix,
+    protectedContent.parts,
+  ]);
+// Whether chat shows a parsed body as its text, for Edit and Copy. A verdict
+// keeps its key: ~1M characters (~2 MB) in all. Unlike the elements, it stays
+// for a body with many elements, such as a large table.
+const shownAsText = recentResults<boolean>(
+  1_000_000,
+  (key) => 100 + key.length,
+);
+/** Whether only GFM tells if chat shows a protected body as its text. Without
+ * GFM syntax, GFM's tree is CommonMark's, which the preparation scanned, with
+ * literal autolinks added. */
+const needsGfmVerdict = (content: string) =>
+  !isPlainProse(content) && mayNestOrTabulate(content);
 
 const MarkdownParagraph = markdownComponents.p as (
   props: ComponentPropsWithoutRef<"p"> & ExtraProps,
@@ -1107,7 +1125,11 @@ export const fitsMessageBudget = (content: string) =>
  * name that Edit keeps as text in a body that chat shows with chips loses its
  * mention when the edit is saved. A name that Edit links in a body that chat
  * shows as text keeps its mention, and chat shows the link syntax, as it does
- * on main. `scan` is the caller's scan of `row.content`, if it made one. */
+ * on main. Before that parse, chat's own result for the same protected body
+ * decides, when chat keeps one: then the answer is what chat shows, and no
+ * parse runs. Edit and Copy open from a row that chat shows, so it usually
+ * has one; one that chat has evicted gets the parse. `scan` is the caller's
+ * scan of `row.content`, if it made one. */
 export function rendersAsText(
   row: Parameters<typeof protectInlineContent>[0],
   profiles: ReadonlyMap<string, Profile> | undefined,
@@ -1116,16 +1138,19 @@ export function rendersAsText(
 ) {
   const prepared = preparedMarkdown(row.content, undefined, scan);
   if (prepared.kind === "plain") return true;
-  const { content } = protectInlineContent(
+  const protectedContent = protectInlineContent(
     row,
     profiles,
     prepared,
     agents,
     prepared.spoilerDelimiters,
   );
-  // Without GFM syntax, GFM's tree is CommonMark's, which the preparation
-  // scanned, with literal autolinks added.
-  if (isPlainProse(content) || !mayNestOrTabulate(content)) return false;
+  const { content } = protectedContent;
+  if (!needsGfmVerdict(content)) return false;
+  // When chat has parsed this body, its result is the answer, and no parse
+  // runs.
+  const shown = shownAsText.peek(parsedBodyKey(protectedContent));
+  if (shown) return shown.value;
   const measured = measureGfmWithoutAutolinks(content, MAX_MARKDOWN_DEPTH);
   // Chat's parse has the same cost check.
   if (!measured || measured.tableCells > DOCUMENT_RENDER_CELLS) return true;
@@ -1143,12 +1168,9 @@ export function rendersAsText(
 function parsedMarkdownBody(
   protectedContent: ProtectedContent,
 ): ReactElement | null {
-  return parsedBodies(
-    JSON.stringify([
-      protectedContent.content,
-      protectedContent.prefix,
-      protectedContent.parts,
-    ]),
+  const key = parsedBodyKey(protectedContent);
+  const body = parsedBodies(
+    key,
     // The default export is a hook-free function: calling it keeps its result.
     () => {
       if (isPlainProse(protectedContent.content))
@@ -1193,6 +1215,9 @@ function parsedMarkdownBody(
       }
     },
   );
+  if (needsGfmVerdict(protectedContent.content))
+    shownAsText(key, () => body === null);
+  return body;
 }
 
 function MessageSpoiler({

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_MARKDOWN_LENGTH } from "../relay/message-content";
-import { prepareMarkdown } from "./markdown-preparation";
+import { prepareMarkdown, recentResults } from "./markdown-preparation";
 
 describe("prepareMarkdown", () => {
   it("keeps ordinary content and returns immutable literal ranges", () => {
@@ -107,4 +107,17 @@ describe("prepareMarkdown", () => {
     );
     expect(performance.now() - started).toBeLessThan(2_000);
   });
+});
+
+it("peeks at a kept result without making one or keeping it longer", () => {
+  const results = recentResults<string>(2, () => 1);
+  expect(results.peek("a")).toBeUndefined();
+  results("a", () => "first");
+  results("b", () => "second");
+  expect(results.peek("a")?.value).toBe("first");
+  expect(results.peek("c")).toBeUndefined();
+  // A peek is not a use: the oldest result is still the first to go.
+  results("c", () => "third");
+  expect(results.peek("a")).toBeUndefined();
+  expect(results.peek("b")?.value).toBe("second");
 });

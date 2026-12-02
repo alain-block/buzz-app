@@ -36,6 +36,8 @@ import {
 import { plainText } from "../notifications/content";
 import { detailsBrief } from "../relay/audience";
 import { serializeSelection } from "./selection-copy";
+import { messageCopyText } from "./message-copy";
+import { messageEditText } from "./message-edit";
 import { buzzCopyDocument } from "./composer-clipboard";
 import { projectComposerDocument } from "./composer-document";
 import { createRelaySession } from "../relay/session";
@@ -459,10 +461,53 @@ second
     // and Copy link the names: a link keeps the mention when an edit is saved.
     const body = `Hello @Mic\n\n[^1]\n\n[^1]: ${"> ".repeat(98)}www.example.com`;
     const { row } = props(body);
+    expect(rendersAsText(row, profiles, [])).toBe(false);
+    // Once chat has shown the body, its result decides.
     expect(render(body)).toMatch(
       new RegExp(`^<div class="${styles.plainText}">`),
     );
-    expect(rendersAsText(row, profiles, [])).toBe(false);
+    expect(rendersAsText(row, profiles, [])).toBe(true);
+  });
+
+  it("gives Edit and Copy chat's result for a body that chat shows, with no parse", () => {
+    const fallback = `<div class="${styles.plainText}">`;
+    // Chat keeps a result for 1M characters of bodies with GFM syntax: 12 new
+    // ones of 90,000 are past it.
+    let fillers = 0;
+    const filler = (syntax: string) =>
+      `${"a ".repeat(45_000)}${syntax}${fillers++}`;
+    for (const content of [
+      table(73, 136),
+      table(100, 99),
+      `[^1]\n\n[^1]: ${"> ".repeat(98)}www.example.com`,
+    ]) {
+      // Other tests show these bodies with another first line.
+      const body = `Copy @Mic\n\n${content}`;
+      const { row } = props(body);
+      fromMarkdownCalls.mockClear();
+      const parsed = rendersAsText(row, profiles, []);
+      expect(fromMarkdownCalls).toHaveBeenCalled();
+      const text = render(body).startsWith(fallback);
+      const copied = text
+        ? body
+        : body.replace("@Mic", `[@Mic](${profileTarget(mic)})`);
+      fromMarkdownCalls.mockClear();
+      expect(rendersAsText(row, profiles, []), content.slice(0, 40)).toBe(text);
+      expect(messageCopyText(row, profiles, [])).toBe(copied);
+      expect(messageEditText(row, profiles, [])).toBe(copied);
+      expect(fromMarkdownCalls).not.toHaveBeenCalled();
+      // Bodies without GFM syntax need no result, so they do not evict it.
+      for (let index = 0; index < 12; index++) render(filler(""));
+      fromMarkdownCalls.mockClear();
+      expect(rendersAsText(row, profiles, [])).toBe(text);
+      expect(fromMarkdownCalls).not.toHaveBeenCalled();
+      // Chat evicts its result for the bodies that it shows later. Then the
+      // parse decides again.
+      for (let index = 0; index < 12; index++) render(filler("~"));
+      fromMarkdownCalls.mockClear();
+      expect(rendersAsText(row, profiles, [])).toBe(parsed);
+      expect(fromMarkdownCalls).toHaveBeenCalled();
+    }
   });
 
   it("holds a cached GFM parse to the table cell budget", () => {

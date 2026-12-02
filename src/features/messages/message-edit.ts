@@ -7,7 +7,7 @@ import type { ChannelMessage, Profile } from "../relay/contracts";
 import { npubEncode } from "nostr-tools/nip19";
 import { literalRanges } from "./markdown-preparation";
 import type { MentionRecipient } from "./mention-draft";
-import { profileMentionParts } from "./profile-mentions";
+import { bindsProfileMentions, profileMentionParts } from "./profile-mentions";
 import { rendersAsText } from "./MessageMarkdown";
 
 /** Display-only identity link: literal one-line label, exact profile target, no
@@ -36,6 +36,8 @@ export function messageEditText(
 ) {
   const { attachmentSeams: _seams, ...source } = row;
   const content = row.sourceContent ?? row.content;
+  // Without a name to bind, Edit keeps the text, so it needs no parse.
+  if (!bindsProfileMentions(row)) return content;
   const scan = scanMarkdown(content);
   // Past the parse limits, the scan has no tree to find code in. Chat shows
   // such a body as its text, and also one with GFM nested too deep or tables

@@ -156,14 +156,17 @@ export function prepareMarkdown(
 }
 
 /** Switching channels remounts every row. Keep recent results so a revisit
- * does not prepare and parse unchanged bodies again. */
+ * does not prepare and parse unchanged bodies again. `peek` reads a kept
+ * result without making one and without making it more recent. */
 export function recentResults<T>(
   budget: number,
   weigh: (key: string, value: T) => number,
 ) {
   const results = new Map<string, Readonly<{ value: T; weight: number }>>();
   let total = 0;
-  return (key: string, make: () => T) => {
+  const peek = (key: string): Readonly<{ value: T }> | undefined =>
+    results.get(key);
+  const get = (key: string, make: () => T) => {
     let entry = results.get(key);
     if (entry) results.delete(key);
     else {
@@ -181,6 +184,7 @@ export function recentResults<T>(
     }
     return entry.value;
   };
+  return Object.assign(get, { peek });
 }
 // A prepared body keeps its content and literal ranges: ~200k characters.
 const preparedBodies = recentResults<PreparedMarkdown>(

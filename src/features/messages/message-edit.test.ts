@@ -186,6 +186,24 @@ describe("message edit round trips", () => {
       original.content,
     );
   });
+  it("parses nothing to edit a body that binds no names", () => {
+    // Over the cell budget: a body that binds names needs the GFM parse.
+    const content = `Hello @Sam\n\n${table(73, 136)}`;
+    const unbound = firstRow([{ ...original, content, tags: [["h", "room"]] }]);
+    const tags = [
+      ["h", "room"],
+      ["p", person],
+    ];
+    const other = content.replace("Hello", "Hi");
+    const edited = {
+      ...firstRow([{ ...original, content: other, tags }]),
+      edited: true as const,
+    };
+    vi.mocked(fromMarkdown).mockClear();
+    expect(messageEditText(unbound, profiles)).toBe(content);
+    expect(messageEditText(edited, profiles)).toBe(other);
+    expect(fromMarkdown).not.toHaveBeenCalled();
+  });
   it("never infers a recipient from unbound prose", () => {
     const row = firstRow([{ ...original, tags: [["h", "room"]] }]);
     expect(messageEditText(row, profiles)).toBe(original.content);

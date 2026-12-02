@@ -26,6 +26,14 @@ export function profileMentionNames(profile: Profile | undefined) {
   ];
 }
 
+/** Whether `profileMentionParts` can bind a name in `row`. An edited body, or
+ * one with no signed identities, binds none: its parts are its text. */
+export const bindsProfileMentions = (
+  row: Pick<ChannelMessage, "edited" | "mentions" | "mentionReferences">,
+) =>
+  !row.edited &&
+  (row.mentions.length > 0 || (row.mentionReferences?.length ?? 0) > 0);
+
 type Part = { text: string; target?: string | undefined };
 /** Display only: signed recipients bound by an unedited body's exact known names.
  * This does not infer notification intent or resolve a name against a directory. */
@@ -43,8 +51,8 @@ export function profileMentionParts(
   agents: AgentLibrary["identities"] = [],
 ): Part[] {
   const text = row.content;
+  if (!bindsProfileMentions(row)) return [{ text }];
   const identities = [...row.mentions, ...(row.mentionReferences ?? [])];
-  if (row.edited || !identities.length) return [{ text }];
   // Attachment removal must not join text into a name the author never wrote.
   const seams = row.attachmentSeams ?? [];
   const spansSeam = (start: number, end: number) =>
