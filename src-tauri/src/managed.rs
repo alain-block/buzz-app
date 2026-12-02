@@ -623,8 +623,14 @@ fn switch(
 
 /// Locks a plugin holds across calls, such as while a sign-in runs. They
 /// belong to the page that took them, and go when it reloads.
-/// The next handle, and each held lock by handle with its plugin.
-type Held = (u64, HashMap<u64, (String, std::fs::File)>);
+#[derive(Default)]
+struct Held {
+    /// Counts page loads, so a lock that arrives after one is dropped.
+    page: u64,
+    next: u64,
+    /// Each held lock by handle, with its plugin.
+    locks: HashMap<u64, (String, std::fs::File)>,
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct ManagedLocks {
@@ -636,8 +642,25 @@ impl ManagedLocks {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+    fn page(&self) -> u64 {
+        self.held().page
+    }
     pub(crate) fn page_load(&self) {
-        self.held().1.clear();
+        let mut held = self.held();
+        held.page += 1;
+        held.locks.clear();
+    }
+    /// Keeps `file` for plugin `id` under a new handle, unless the page that
+    /// asked during `page` has since reloaded; then the lock is released.
+    fn keep(&self, page: u64, id: String, file: std::fs::File) -> Option<u64> {
+        let mut held = self.held();
+        if held.page != page {
+            return None;
+        }
+        held.next += 1;
+        let handle = held.next;
+        held.locks.insert(handle, (id, file));
+        Some(handle)
     }
 }
 
@@ -650,16 +673,15 @@ pub(crate) async fn plugin_host_managed_lock(
     process_id: String,
     lock: String,
 ) -> Result<u64, String> {
+    let page = locks.page();
     let Declared { managed, root, .. } = declared(&manager, &id, &revision, &process_id).await?;
     let path = lock_path(&root, &managed.dir, &lock)?;
     let file = tauri::async_runtime::spawn_blocking(move || hold(&path))
         .await
         .map_err(|_| "Could not take the lock")??;
-    let mut held = locks.held();
-    held.0 += 1;
-    let handle = held.0;
-    held.1.insert(handle, (id, file));
-    Ok(handle)
+    locks
+        .keep(page, id, file)
+        .ok_or_else(|| "The page reloaded".into())
 }
 
 #[tauri::command]
@@ -669,9 +691,9 @@ pub(crate) fn plugin_host_managed_unlock(
     handle: u64,
 ) -> Result<(), String> {
     let mut held = locks.held();
-    match held.1.get(&handle) {
+    match held.locks.get(&handle) {
         Some((owner, _)) if *owner == id => {
-            held.1.remove(&handle);
+            held.locks.remove(&handle);
             Ok(())
         }
         _ => Err("No such lock".into()),
@@ -1066,6 +1088,26 @@ mod tests {
             .status()
             .unwrap();
         assert_eq!(status.code(), Some(3));
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn a_lock_taken_across_a_reload_is_released_not_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".lock");
+        let locks = ManagedLocks::default();
+        let page = locks.page();
+        let kept = locks.keep(page, "a".into(), hold(&path).unwrap()).unwrap();
+        locks.page_load();
+        assert!(locks.held().locks.is_empty());
+        // A hold that finishes after the reload is dropped, so the lock is free.
+        assert_eq!(locks.keep(page, "a".into(), hold(&path).unwrap()), None);
+        let again = locks.keep(locks.page(), "a".into(), hold(&path).unwrap());
+        assert!(again.is_some_and(|handle| handle > kept));
     }
 }
 
