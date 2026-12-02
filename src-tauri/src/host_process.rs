@@ -1048,7 +1048,6 @@ pub(crate) fn verified_artifact(mut artifact: ProcessArtifact) -> Result<PathBuf
     verify_artifact(&artifact)
 }
 
-/// Process `process_id` as the grants of plugin `id` at `revision` declare it.
 /// Whether `name` is set in the environment process `process_id` would start
 /// with, for a name its manifest lists in `managed.envPresence`. Built the
 /// way a spawn builds it, `envAgent`'s list included; never the value.
@@ -1079,7 +1078,7 @@ pub(crate) async fn plugin_host_env_present<R: tauri::Runtime>(
 }
 
 /// Whether a process started with `command` gets `name` with a value.
-fn env_present(command: &Command, name: &str) -> bool {
+pub(crate) fn env_present(command: &Command, name: &str) -> bool {
     inherited(command, name).is_some_and(|value| !value.is_empty())
 }
 
@@ -1147,7 +1146,7 @@ fn inherited(command: &Command, name: &str) -> Option<std::ffi::OsString> {
 
 /// A command with the environment `declared` would spawn with, as
 /// `plugin_host_process_spawn` builds it.
-async fn spawn_environment<R: tauri::Runtime>(
+pub(crate) async fn spawn_environment<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     declared: &HostProcess,
     revision: &str,
@@ -1183,6 +1182,7 @@ async fn spawn_environment<R: tauri::Runtime>(
     Ok(command)
 }
 
+/// Process `process_id` as the grants of plugin `id` at `revision` declare it.
 pub(crate) fn declared_process(
     manager: &buzzodz_plugins::Manager,
     id: &str,

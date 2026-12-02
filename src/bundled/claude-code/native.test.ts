@@ -155,6 +155,26 @@ it("reads only the first page of a long session when its match is early, and fin
   expect(readFilePage.mock.calls.length).toBeGreaterThan(1);
 });
 
+it("reports inherited headers only as the named agent would start", async () => {
+  const envPresent = vi.fn(
+    async (_process: string, _name: string, options?: { envAgent?: string }) =>
+      options?.envAgent === "ada",
+  );
+  const spawn = withNative(async () => started, {
+    ...fsHost(disk()),
+    envPresent,
+  } as NativeHost);
+  expect(
+    (await output(spawn, "inherited-headers", { envAgent: "ada" })).stdout,
+  ).toBe("set\n");
+  expect((await output(spawn, "inherited-headers")).stdout).toBe("unset\n");
+  expect(envPresent).toHaveBeenCalledWith(
+    "claude",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    { envAgent: "ada" },
+  );
+});
+
 it("lists nothing, without creating it, for a workspace with no project folder yet", async () => {
   const home = disk();
   const spawn = withNative(async () => started, fsHost(home));
