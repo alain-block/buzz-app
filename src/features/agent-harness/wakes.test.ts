@@ -25,7 +25,9 @@ const trigger = {
 
 describe("wakePrompt", () => {
   it("leaves plugin instructions and the Attention review to the conversation turn", async () => {
-    const anchored = await wakePrompt(agent, trigger, "daily", () => true);
+    const anchored = await wakePrompt(agent, trigger, "daily", () => true, {
+      conversationAddsAttention: true,
+    });
     expect(anchored).toContain("Run daily");
     expect(anchored).not.toContain("<plugin-instructions");
     expect(anchored).not.toContain("<attention>");

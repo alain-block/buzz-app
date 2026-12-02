@@ -55,14 +55,19 @@ export async function wake(
 }
 
 /** The prompt for a wake as its watch or timer now is, or undefined when it
- * should no longer run. A standalone prompt includes plugin instructions
- * and the Attention review. The conversation turn supplies its own notes. */
+ * should no longer run. Standalone prompts also carry plugin instructions. */
 export async function wakePrompt(
   agent: AgentHandle,
   trigger: WakeTrigger,
   id: string,
   stillCurrent: () => boolean,
-  { standalone = false }: Readonly<{ standalone?: boolean }> = {},
+  {
+    standalone = false,
+    conversationAddsAttention = false,
+  }: Readonly<{
+    standalone?: boolean;
+    conversationAddsAttention?: boolean;
+  }> = {},
 ) {
   const { attention } = agent;
   if (!stillCurrent()) return undefined;
@@ -119,8 +124,12 @@ export async function wakePrompt(
             });
   // Asked again: the attention can change while it is read.
   if (!stillCurrent()) return undefined;
-  if (!standalone) return text;
-  return [text, pluginInstructions(agent.instructions?.()), ATTENTION_REVIEW]
+  if (!standalone && conversationAddsAttention) return text;
+  return [
+    text,
+    standalone ? pluginInstructions(agent.instructions?.()) : undefined,
+    ATTENTION_REVIEW,
+  ]
     .filter(Boolean)
     .join("\n\n");
 }
