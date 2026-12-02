@@ -39,7 +39,7 @@ import type { ChannelList, ChannelSummary } from "../relay/contracts";
 import type { UnreadSnapshot } from "../relay/unread";
 import type { Navigation } from "../navigation/controller";
 import type {
-  RegisteredSidebarSection,
+  RegisteredSidebarCard,
   SidebarSectionRow,
   SidebarSections,
 } from "./sidebar-sections-service";
@@ -50,6 +50,7 @@ import type {
   SidebarRow,
 } from "./sidebar-rows-service";
 import { SidebarRowsService } from "./sidebar-rows-service";
+import { sidebarRowsCard } from "./SidebarRowsCard";
 import {
   createRef,
   useState,
@@ -1173,15 +1174,17 @@ it("ignores local and legacy filter state", async () => {
 });
 
 it("preserves disabled contribution positions when active sections reorder", async () => {
-  const makeSection = (id: string): RegisteredSidebarSection => {
+  const makeSection = (id: string): RegisteredSidebarCard => {
     const rows = [{ id: `${id}-row`, label: `${id.toUpperCase()} item` }];
     return {
-      version: 1,
-      id,
-      title: id.toUpperCase(),
-      icon: "★",
-      rows: { snapshot: () => rows, subscribe: () => () => {} },
-      select: () => ({ version: 1, kind: "home" }),
+      ...sidebarRowsCard({
+        version: 1,
+        id,
+        title: id.toUpperCase(),
+        icon: "★",
+        rows: { snapshot: () => rows, subscribe: () => () => {} },
+        select: () => ({ version: 1, kind: "home" }),
+      }),
       key: `example.plugin/${id}`,
       pluginId: "example.plugin",
       revision: "one",
@@ -1189,7 +1192,7 @@ it("preserves disabled contribution positions when active sections reorder", asy
   };
   const [a, b, c] = ["a", "b", "c"].map(makeSection);
   assert(a && b && c);
-  let active: readonly RegisteredSidebarSection[] = [a, c];
+  let active: readonly RegisteredSidebarCard[] = [a, c];
   const listeners = new Set<() => void>();
   const registry: SidebarSections = {
     version: 1,
@@ -1258,13 +1261,15 @@ it("retries a contributed section after invalid rows recover", async () => {
       id: string,
       title: string,
       snapshot: () => readonly SidebarSectionRow[],
-    ): RegisteredSidebarSection => ({
-      version: 1,
-      id,
-      title,
-      icon: "★",
-      rows: { snapshot, subscribe: () => () => {} },
-      select: () => ({ version: 1, kind: "home" }),
+    ): RegisteredSidebarCard => ({
+      ...sidebarRowsCard({
+        version: 1,
+        id,
+        title,
+        icon: "★",
+        rows: { snapshot, subscribe: () => () => {} },
+        select: () => ({ version: 1, kind: "home" }),
+      }),
       key: `example.plugin/${id}`,
       pluginId: "example.plugin",
       revision: "one",
@@ -1806,7 +1811,7 @@ it.each(["Laptop", "Team", "Favorites"])(
 
 it.each([
   ["New chat", { kind: "solo-draft", starred: true }],
-  ["New DM", { kind: "new-message", starred: true }],
+  ["New DM", { kind: "new-message", starred: true, at: expect.any(Number) }],
 ])("%s from Favorites starts it in Favorites", async (item, params) => {
   const preferences = createSidebarPreferencesStore({
     read: async () => ({
@@ -4518,7 +4523,7 @@ it("keeps active Team drags out of the Solo row context", async () => {
       ]),
   };
   const sources = [solo, team];
-  const emptySections: readonly RegisteredSidebarSection[] = [];
+  const emptySections: readonly RegisteredSidebarCard[] = [];
   const f = fixture(undefined, "ready", undefined, {
     version: 1,
     register() {},
@@ -5044,6 +5049,82 @@ it("brings an expired row back under Active when a message leaves the order unch
     expect(
       await screen.findByRole("button", { name: "alpha" }),
     ).toBeInTheDocument();
+  } finally {
+    preferences.dispose();
+  }
+});
+
+it("shows only conversations with unreads in an Unreads card, keeping a row you mark read", async () => {
+  const saved = {
+    sections: [{ id: "laptop", name: "Laptop", icon: "💻", order: 0 }],
+    assignments: { alpha: "laptop", beta: "laptop" },
+    starred: [],
+    muted: [],
+    filters: { "section:laptop": "unreads" as const },
+  };
+  const preferences = createSidebarPreferencesStore({
+    read: async () => saved,
+    available: true,
+    write: async () => saved,
+    writeStar: async () => [],
+  });
+  await preferences.queries.ensure();
+  const h = fixture(preferences.queries, "ready");
+  const unread = h.session.unread;
+  const beta = { kind: "channel" as const, channelId: "beta" };
+  // One stable snapshot, as the store gives, so subscribers settle.
+  const marked = { ...unread.snapshot(beta), manual: "local-only" as const };
+  const read = unread.snapshot(beta);
+  let betaUnread = true;
+  const listeners = new Set<() => void>();
+  // Read state that offers Mark as read in the row menu.
+  const sync = {
+    capability: "frontier-sync",
+    status: "reconciled",
+    completeness: "snapshot",
+  } as const;
+  h.session.unread = {
+    ...unread,
+    sync: () => sync,
+    snapshot: (target) =>
+      target.kind === "channel" && target.channelId === "beta"
+        ? betaUnread
+          ? marked
+          : read
+        : unread.snapshot(target),
+    subscribe: (target, listener) => {
+      if (target.kind !== "channel" || target.channelId !== "beta")
+        return unread.subscribe(target, listener);
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    markChannelRead: async (channelId) => {
+      if (channelId !== "beta") return unread.markChannelRead(channelId);
+      betaUnread = false;
+      act(() => {
+        for (const listener of listeners) listener();
+      });
+      return {
+        operationId: "read-beta",
+        durability: "saved",
+        sync: "local-only",
+      } as const;
+    },
+  };
+  try {
+    const user = userEvent.setup();
+    render(h.view("gamma"));
+    // Its row's name ends with its unread.
+    const row = await screen.findByRole("button", { name: /^beta/ });
+    expect(screen.queryByRole("button", { name: "alpha" })).toBeNull();
+    fireEvent.keyDown(row, { key: "ContextMenu" });
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Mark as read" }),
+    );
+    // Read now, it stays where you were until focus leaves it.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "beta" })).toHaveFocus(),
+    );
   } finally {
     preferences.dispose();
   }
