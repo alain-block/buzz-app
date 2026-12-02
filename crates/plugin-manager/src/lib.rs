@@ -168,7 +168,8 @@ pub struct HostProcess {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifact: Option<ProcessArtifact>,
     /// Run a copy the host installed under Buzz's shared data folder, at the
-    /// version the caller names, never one on PATH.
+    /// version the caller names, never one on PATH. Honored only in a
+    /// bundled plugin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub managed: Option<ManagedCopy>,
     /// The process runs a local agent, so it may ask for the environment

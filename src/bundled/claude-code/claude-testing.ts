@@ -1,3 +1,4 @@
+import { type Mock, vi } from "vitest";
 // A stand-in for the `claude` binary's stream-json protocol, and the
 // plugin's native steps run for real, for tests.
 import {
@@ -12,7 +13,7 @@ import {
   statSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { withNative, type NativeHost } from "./native";
+import { type ClaudeNative, claudeNative, type NativeHost } from "./native";
 import type {
   HostProcess,
   HostProcessOptions,
@@ -113,8 +114,8 @@ export function signedOut(options: HostProcessOptions = {}): HostProcess {
 /** A spawn whose Claude processes answer like Claude, on an Apple silicon
  * Mac. Sessions named in `known` (or created by a process) can be resumed;
  * others fail to load. Each starts with `env` as its settings' env and
- * reports `apiProvider` at `initialize`; the inherited-headers
- * check answers `inherited`, or exits 1 for "fail". */
+ * reports `apiProvider` at `initialize`; `inheritedHeaders` answers
+ * `inherited`, or fails for "fail". */
 export function fakeSpawn(
   known = new Set<string>(),
   env: Readonly<Record<string, string>> = {},
@@ -125,17 +126,14 @@ export function fakeSpawn(
 ) {
   const processes: FakeClaude[] = [];
   const spawn = async (id: string, options: HostProcessOptions = {}) => {
-    if (id === "platform" || id === "inherited-headers") {
-      const fails = id === "inherited-headers" && inherited === "fail";
-      if (!fails)
-        options.onStdout?.(
-          id === "platform" ? "Darwin arm64\n" : `${inherited}\n`,
-        );
+    // `stepsHost`'s stand-in for the platform.
+    if (id === "platform") {
+      options.onStdout?.("Darwin arm64\n");
       return {
         write: async () => {},
         end: async () => {},
         kill: async () => {},
-        exited: Promise.resolve(fails ? 1 : 0),
+        exited: Promise.resolve(0),
       };
     }
     // No setup of the person's own: Claude runs with Buzz's key.
@@ -369,7 +367,11 @@ export function fakeSpawn(
       queueMicrotask(() => fake.exit(0));
     return process;
   };
-  return { spawn, processes, known };
+  const inheritedHeaders = async () => {
+    if (inherited === "fail") throw new Error("check failed");
+    return inherited === "set";
+  };
+  return { spawn, processes, known, inheritedHeaders };
 }
 
 /** Lets queued promise callbacks run. */
@@ -452,11 +454,15 @@ export function fsHost(home: string): NativeHost {
   return host;
 }
 
-/** The plugin's native steps, for real on Node's file system. */
-export const manifestProcesses = (home: string) =>
-  withNative(async (id) => {
-    throw new Error(`undeclared process ${id}`);
-  }, fsHost(home));
+/** The plugin's typed host calls on `host`, each a mock tests can watch or
+ * replace. */
+export const nativeFor = (host: NativeHost) => {
+  const native = claudeNative(host);
+  return Object.fromEntries(
+    Object.entries(native).map(([name, call]) => [name, vi.fn(call)]),
+  ) as unknown as { [K in keyof ClaudeNative]: Mock<ClaudeNative[K]> };
+};
+export const manifestProcesses = (home: string) => nativeFor(fsHost(home));
 
 /** `fsHost`, with its downloads, platform, review folder and header check
  * answered by `spawn`'s stand-ins for the steps they replaced; Buzz's copy

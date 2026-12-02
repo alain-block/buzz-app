@@ -46,13 +46,24 @@ import type { RelayData } from "../../features/relay/service";
 import { ClaudeLogoIcon } from "../../shared/design-system/icons";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { AgentCreateDialog } from "../agents/AgentCreateDialog";
-import { manifestProcesses, stepsHost } from "./claude-testing";
-import { withNative } from "./native";
+import { stepsHost } from "./claude-testing";
+import { claudeNative, type ClaudeNative } from "./native";
 
+const realNative = vi.hoisted(() => ({
+  claudeNative: undefined as unknown as typeof claudeNative,
+}));
 vi.mock("./native", async (actual) => {
   const real = await actual<typeof import("./native")>();
-  return { ...real, withNative: vi.fn(real.withNative) };
+  realNative.claudeNative = real.claudeNative;
+  return { ...real, claudeNative: vi.fn(real.claudeNative) };
 });
+/** The host calls Activity's reads make, by the names of the steps they
+ * replaced. */
+const CALLS: Partial<Record<keyof ClaudeNative, string>> = {
+  readFile: "read",
+  readPage: "read-page",
+  starts: "starts",
+};
 import { apply, inject } from "./index";
 import { type Config, DEFAULT_CONFIG } from "./runtime";
 import { ClaudeSetup } from "./setup";
@@ -251,19 +262,9 @@ function applied({
     const hourAgo = new Date(Date.now() - 3_600_000);
     utimesSync(copy, hourAgo, hourAgo);
   }
-  const listed = manifestProcesses(home);
   const spawn = vi.fn(async (id: string, options: HostProcessOptions = {}) => {
     const name = id;
     const args = (options.args ?? []).join(" ");
-    // The listing, search and reads run for real on a copy of `files`.
-    if (
-      ["list", "starts", "size", "read-page", "read", "workspace"].includes(
-        name,
-      )
-    )
-      return listed(name, options);
-    // Buzz's launcher answers 127 when it has no copy.
-    const missing = name === "claude" && args === "--version" && !available;
     const streaming = args.includes("--input-format stream-json");
     let kill: () => void = () => undefined;
     const exited = new Promise<number | null>((resolve) => {
@@ -271,21 +272,17 @@ function applied({
         kill = () => resolve(null);
       else if (args === "auth status --json" && own.held)
         void own.held.then(() => resolve(0));
-      else setTimeout(() => resolve(missing ? 127 : 0), 0);
+      else setTimeout(() => resolve(0), 0);
     });
     queueMicrotask(() =>
       options.onStdout?.(
-        missing
-          ? ""
-          : name === "install"
-            ? "Setting up Claude Code...\n"
-            : name === "platform"
-              ? "Darwin arm64\n"
-              : args === "--version"
-                ? `${version} (Claude Code)\n`
-                : args === "auth status --json"
-                  ? JSON.stringify(own.status ?? { loggedIn: false })
-                  : "",
+        name === "platform"
+          ? "Darwin arm64\n"
+          : args === "--version"
+            ? `${version} (Claude Code)\n`
+            : args === "auth status --json"
+              ? JSON.stringify(own.status ?? { loggedIn: false })
+              : "",
       ),
     );
     return {
@@ -317,6 +314,40 @@ function applied({
       exited,
     };
   });
+  const steps = stepsHost(home, spawn);
+  const hostOf = {
+    ...steps,
+    // Buzz has a copy unless the test says not.
+    managed: {
+      ...steps.managed,
+      current: async () => (available ? "current" : null),
+    },
+  };
+  // Each typed read is logged in order, and a test may hold the next one.
+  const calls: string[] = [];
+  const holds: {
+    ids: readonly string[];
+    held: (id: string) => Promise<void>;
+  }[] = [];
+  vi.mocked(claudeNative).mockImplementationOnce((host) => {
+    const native = realNative.claudeNative(host);
+    return Object.fromEntries(
+      Object.entries(native).map(([name, call]) => [
+        name,
+        async (...args: unknown[]) => {
+          const id = CALLS[name as keyof ClaudeNative];
+          if (id) calls.push(id);
+          const result = await (call as (...a: unknown[]) => unknown)(...args);
+          const hold = id && holds.find((entry) => entry.ids.includes(id));
+          if (hold) {
+            holds.splice(holds.indexOf(hold), 1);
+            await hold.held(id);
+          }
+          return result;
+        },
+      ]),
+    ) as unknown as ClaudeNative;
+  });
   const ctx = {
     pluginOwner: { id: "buzz.claude-code", revision: "r1" },
     navigation: { open: vi.fn(async () => ({ status: "opened" })) },
@@ -324,9 +355,9 @@ function applied({
     agentProtection: { registerModels: vi.fn() },
     host: {
       spawn,
-      // The plugin's steps reach `spawn` by name (see `apply` below); these
-      // only make it a host Claude can run on.
-      ...stepsHost(home, spawn),
+      // The listing, search and reads run for real on a copy of `files`;
+      // the rest answers through `spawn`'s stand-ins.
+      ...hostOf,
       // Offer the installed release unless the test requests an update.
       request: vi.fn(async ({ url }: { url: string }) => ({
         status: 200,
@@ -370,13 +401,12 @@ function applied({
     },
     effect: vi.fn(),
   };
-  // The plugin's steps reach the stand-in `spawn` by name, as the host
-  // answers them natively.
-  vi.mocked(withNative).mockImplementationOnce((run) => run);
   apply(ctx as never);
   return {
     type,
     spawn,
+    calls,
+    holds,
     home,
     execution: ctx.agents.execution,
     navigation: ctx.navigation,
@@ -552,7 +582,7 @@ function longTranscript() {
   );
   const file = "./-Users-me--buzz/kept.jsonl";
   const gap = JSON.stringify({ type: "progress", data: "x".repeat(2 ** 21) });
-  const { home, type, spawn } = installed({
+  const { home, type, spawn, calls, holds } = installed({
     channels: [{ id: "channel", name: "channel", channelType: "stream" }],
     files: {
       [file]: [
@@ -566,28 +596,22 @@ function longTranscript() {
     Activity: tab(type, 1),
     path: join(home, ".claude/projects", file),
     holdNextFileProcess(...ids: string[]) {
-      const run = spawn.getMockImplementation();
-      if (!run) throw new Error("Missing manifest process fixture");
       let release!: () => void;
       const held = new Promise<void>((resolve) => {
         release = resolve;
       });
       const started = new Promise<string>((resolve) => {
-        spawn.mockImplementation(async (id, options) => {
-          if (!ids.includes(id)) return run(id, options);
-          spawn.mockImplementation(run);
-          const process = await run(id, options);
-          const code = await process.exited;
-          resolve(id);
-          return { ...process, exited: held.then(() => code) };
+        holds.push({
+          ids,
+          held: (id) => {
+            resolve(id);
+            return held;
+          },
         });
       });
       return { started, release };
     },
-    fileReads: () =>
-      spawn.mock.calls
-        .map(([id]) => id)
-        .filter((id) => id === "read" || id === "read-page"),
+    fileReads: () => calls.filter((id) => id === "read" || id === "read-page"),
     gap,
     startCompaction() {
       if (!type.sessionControls)
@@ -1561,7 +1585,7 @@ it("finds the thread's Claude session another build started", async () => {
       content: `<context>\nScope: thread\nSession scope: thread\nChannel: dev (#channel)\nThread root: ${root}\nAgent: ${agent().key}\n</context>\n\n<buzz-event>\nEvent ID: e\nContent: what changed?\nTags: []\n</buzz-event>`,
     },
   });
-  const { type, spawn } = installed({
+  const { type, calls } = installed({
     files: { "./-Users-me--buzz/elsewhere.jsonl": started },
   });
   const Activity = tab(type, 1);
@@ -1582,8 +1606,7 @@ it("finds the thread's Claude session another build started", async () => {
     ).toBeVisible();
     view.unmount();
   };
-  const searches = () =>
-    spawn.mock.calls.filter(([id]) => id === "starts").length;
+  const searches = () => calls.filter((id) => id === "starts").length;
   await open();
   const searched = searches();
   // Opened again, it searches no file it already searched.
@@ -1605,7 +1628,7 @@ it("shows the channel's current kind for a session another build started", async
   const channels: ChannelSummary[] = [
     { id: "channel", name: "dev", channelType: "stream" },
   ];
-  const { type, spawn } = installed({
+  const { type, calls } = installed({
     files: { "./-Users-me--buzz/elsewhere.jsonl": started },
     channels,
   });
@@ -1624,7 +1647,7 @@ it("shows the channel's current kind for a session another build started", async
   expect(within(here).getByTitle("dev").querySelector("svg")).toHaveClass(
     "tabler-icon-hash",
   );
-  const searched = spawn.mock.calls.filter(([id]) => id === "starts").length;
+  const searched = calls.filter((id) => id === "starts").length;
 
   channels[0] = {
     id: "channel",
@@ -1636,9 +1659,7 @@ it("shows the channel's current kind for a session another build started", async
   expect(within(here).getByTitle("plans").querySelector("svg")).toHaveClass(
     "tabler-icon-lock",
   );
-  expect(spawn.mock.calls.filter(([id]) => id === "starts").length).toBe(
-    searched,
-  );
+  expect(calls.filter((id) => id === "starts").length).toBe(searched);
 });
 
 it("is an agent type on the desktop app", () => {
@@ -1997,7 +2018,7 @@ it("replaces generic installation copy with the latest installer state", async (
     .click(screen.getByRole("button", { name: "Install integration" }));
   await waitFor(() =>
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Setting up Claude Code...",
+      /^Downloading Claude [\d.]+…$/,
     ),
   );
   expect(screen.queryByText("Installing Claude Code…")).toBeNull();

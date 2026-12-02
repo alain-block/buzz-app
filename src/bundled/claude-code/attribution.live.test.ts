@@ -107,8 +107,7 @@ const RELOAD_MS = 4_000;
 
 /** A spawn of the real binary in an isolated config folder whose settings
  * point it at the stand-in, as a person's gateway setup does, with
- * `inherited` in its env as from the app's. The host's inherited-headers
- * check is answered from the same env. */
+ * `inherited` in its env as from the app's. */
 function isolated(
   settings: Record<string, string>,
   inherited: Record<string, string> = {},
@@ -135,17 +134,7 @@ function isolated(
       NO_PROXY: "127.0.0.1,localhost",
       no_proxy: "127.0.0.1,localhost",
     });
-    const [program, args] =
-      _id === "inherited-headers"
-        ? [
-            process.execPath,
-            [
-              "-e",
-              "process.stdout.write(process.env.ANTHROPIC_CUSTOM_HEADERS ? 'set\\n' : 'unset\\n')",
-            ],
-          ]
-        : [BIN ?? "claude", options.args ?? []];
-    const child = spawnChild(program, args, {
+    const child = spawnChild(BIN ?? "claude", options.args ?? [], {
       cwd: home,
       env,
       stdio: ["pipe", "pipe", "pipe"],
@@ -253,7 +242,9 @@ describe.skipIf(!BIN)("claude attribution", () => {
       model: MODEL,
     };
     const own = { ANTHROPIC_CUSTOM_HEADERS: "x-inherited-live: env" };
-    const only = await ClaudeProcess.start(isolated({}, own), launch);
+    // The host's check answers from the same env.
+    const checked = { ...launch, inheritedHeaders: async () => true };
+    const only = await ClaudeProcess.start(isolated({}, own), checked);
     try {
       await expect(only.attribute(attribution("4".repeat(64)))).resolves.toBe(
         INHERITED,
@@ -272,7 +263,7 @@ describe.skipIf(!BIN)("claude attribution", () => {
     // A settings value outranks the inherited one, so it is the baseline.
     const both = await ClaudeProcess.start(
       isolated({ ANTHROPIC_CUSTOM_HEADERS: "x-keep-live: configured" }, own),
-      launch,
+      checked,
     );
     try {
       await expect(

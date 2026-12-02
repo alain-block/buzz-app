@@ -68,7 +68,8 @@ export type PluginManifest = Readonly<{
         siblings?: readonly Readonly<{ name: string; sha256: string }>[];
       }>;
       /** Run a copy Buzz installs per version, as `<dir>/<version>/<entry>`,
-       * downloaded only from `networkOrigins`. */
+       * downloaded only from `networkOrigins`. Honored only in a bundled
+       * plugin. */
       managed?: Readonly<{
         dir: string;
         entry?: string;

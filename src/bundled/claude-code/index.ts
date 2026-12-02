@@ -24,7 +24,7 @@ import { HARNESS } from "./attribution";
 import { routeFor, upstreamFor } from "../../features/agents/gateway/route";
 import { ClaudeRuntime, type Config, config, DEFAULT_CONFIG } from "./runtime";
 import { ClaudeSetup } from "./setup";
-import { withNative, type NativeHost } from "./native";
+import { claudeNative, type NativeHost, withClaude } from "./native";
 import type { Host } from "../../features/host/service";
 import { createTabs } from "./tabs";
 import { targetKey } from "../../features/navigation/targets";
@@ -89,11 +89,12 @@ export const apply: PluginModule["apply"] = (ctx) => {
   if (!isTauri() || !/Mac|Linux|Win/i.test(navigator.platform)) return;
   const { agents, host } = ctx;
   const typeKey = `${ctx.pluginOwner?.id ?? "buzz.claude-code"}/${TYPE_ID}`;
-  const native = nativeHost(host);
-  const spawn =
-    host.spawn && native && withNative(host.spawn.bind(host), native);
-  const readFile = host.readFile?.bind(host);
-  const setup = new ClaudeSetup(spawn, (input) => host.request(input));
+  const calls = nativeHost(host);
+  // Built once: history read through it is kept for it, shared by Activity
+  // and Usage.
+  const native = calls && claudeNative(calls);
+  const spawn = host.spawn && calls && withClaude(host.spawn.bind(host), calls);
+  const setup = new ClaudeSetup(spawn, (input) => host.request(input), native);
   // Older replacement auth implementations need not provide key management.
   const { Settings } = setup.auth as {
     Settings?: ComponentType<{
@@ -162,6 +163,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
   const runtime = new ClaudeRuntime(
     {
       ...(spawn ? { spawn: setup.auth.authorize(spawn, true) } : {}),
+      ...(native ? { native } : {}),
       ...(host.resolveDirectory
         ? { resolveDirectory: host.resolveDirectory.bind(host) }
         : {}),
@@ -375,32 +377,31 @@ export const apply: PluginModule["apply"] = (ctx) => {
         (model || "Claude")
       );
     },
-    ...(spawn &&
-      readFile && {
-        usage: async (agent, { since, signal }) => {
-          if (await agents.inspectExecution(agent.key))
-            throw new Error("Usage is unavailable for remote Claude agents.");
-          // Its workspace's sessions, and those of each conversation folder.
-          const found = await Promise.all(
-            runtime
-              .sessionPlaces(agent.key, config(agent.config).workspace)
-              .map(({ place, saved, standalone }) =>
-                readUsage(
-                  { spawn, readFile },
-                  place,
-                  agent.key,
-                  saved,
-                  since,
-                  signal,
-                  standalone,
-                ),
+    ...(native && {
+      usage: async (agent, { since, signal }) => {
+        if (await agents.inspectExecution(agent.key))
+          throw new Error("Usage is unavailable for remote Claude agents.");
+        // Its workspace's sessions, and those of each conversation folder.
+        const found = await Promise.all(
+          runtime
+            .sessionPlaces(agent.key, config(agent.config).workspace)
+            .map(({ place, saved, standalone }) =>
+              readUsage(
+                { native },
+                place,
+                agent.key,
+                saved,
+                since,
+                signal,
+                standalone,
               ),
-          );
-          return (await runtime.withWakes(agent.key, found.flat())).sort(
-            (a, b) => b.lastAt - a.lastAt,
-          );
-        },
-      }),
+            ),
+        );
+        return (await runtime.withWakes(agent.key, found.flat())).sort(
+          (a, b) => b.lastAt - a.lastAt,
+        );
+      },
+    }),
     provider: {
       snapshot: setup.providerSnapshot,
       subscribe: setup.subscribe,
