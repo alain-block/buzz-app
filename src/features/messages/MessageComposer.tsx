@@ -981,9 +981,12 @@ function Composer({
   const stickyPicks = !!ownSoloConversation;
   const stickyPicksKey =
     submission?.modelPicksKey ?? soloModelPicksKey(channelId);
-  // A remount reuses the picks another composer confirmed, so Send needs no read.
+  // A remount reuses the picks another composer confirmed, so Send needs no
+  // read. New chat keeps its loading gate: its settings, outside this
+  // composer, stay editable until it starts.
+  const reusePicks = stickyPicks && !submission;
   const [mountedPicks] = useState(() =>
-    stickyPicks ? confirmedSoloModelPicks(scope, stickyPicksKey) : undefined,
+    reusePicks ? confirmedSoloModelPicks(scope, stickyPicksKey) : undefined,
   );
   const [picksSnapshot, setPicksSnapshot] = useState<{
     picks: DraftPicks;
@@ -1111,12 +1114,12 @@ function Composer({
   useEffect(() => {
     if (!stickyPicks) return;
     const stop = subscribeModelPicks(scope, () => void refreshPicks());
-    void refreshPicks(true);
+    void refreshPicks(reusePicks);
     return () => {
       stop();
       pickReadRequest.current++;
     };
-  }, [scope, stickyPicks, refreshPicks]);
+  }, [scope, stickyPicks, reusePicks, refreshPicks]);
   const changePicks = (
     next: DraftPicks,
     resetPubkeys: readonly string[] = [],
@@ -3333,6 +3336,14 @@ function Composer({
       sendAttempt.current = wait;
       setSending(true);
       setError(undefined);
+      // Loading a saved draft or a retirement can replace the draft meanwhile.
+      const clicked = valueRef.current;
+      const files = () =>
+        attachments.store
+          .snapshot()
+          .map((item) => item.id)
+          .join();
+      const clickedFiles = files();
       try {
         // A change notification replaces the read; wait for its replacement.
         for (
@@ -3360,6 +3371,12 @@ function Composer({
         }
       }
       if (wait.signal.aborted || !live.current || !permitted.current) return;
+      if (valueRef.current !== clicked || files() !== clickedFiles) {
+        setError(
+          "The message changed while it waited. Check it and send again.",
+        );
+        return;
+      }
       if (
         picksRevision.current !== undefined &&
         picksRevision.current !== shownPicksVersion

@@ -6281,6 +6281,66 @@ it("keeps a pending Solo Send through a scope notification and holds its draft",
   await waitFor(() => expect(remove()).toBeDisabled());
   await release(confirming);
   await waitFor(() => expect(remove()).toBeEnabled());
+  forwarding.unmount();
+  forward.mockRestore();
+  writeView("scope", "draft:channel", null);
+
+  // Loading a saved draft while Send waits does not send that draft.
+  const loading = holdReads();
+  const replaced = mountChat();
+  await write(replaced, "Mine");
+  await send(replaced);
+  expect(replaced.messages.send).not.toHaveBeenCalled();
+  act(() => writeView("scope", "draft:channel", "Theirs"));
+  await replaced.user.click(
+    await screen.findByRole("button", { name: "Load saved draft" }),
+  );
+  expect(replaced.input()).toHaveTextContent("Theirs");
+  await release(loading);
+  expect(
+    await screen.findByText(
+      "The message changed while it waited. Check it and send again.",
+    ),
+  ).toBeInTheDocument();
+  expect(replaced.messages.send).not.toHaveBeenCalled();
+});
+
+it("keeps New chat on its loading gate after a confirmed read", async () => {
+  const transact = modelStorage.transactModelPicks;
+  let held: ReturnType<typeof deferred<void>> | undefined;
+  const storage = vi
+    .spyOn(modelStorage, "transactModelPicks")
+    .mockImplementation((...args) =>
+      held ? held.promise.then(() => transact(...args)) : transact(...args),
+    );
+  onTestFinished(() => storage.mockRestore());
+  const key = "solo:model-picks:solo:new-draft";
+  writeView("scope", key, {
+    [first.pubkey]: { model: "deep", type: "test/agent" },
+  });
+  const submission = {
+    draftKey: "solo:new-draft",
+    modelPicksKey: key,
+    locked: false,
+    disabled: false,
+    submit: vi.fn(),
+  };
+  const { mountChat } = soloModelPreferenceHarness();
+  const cold = mountChat("channel", { submission });
+  await choicesLoaded();
+  cold.unmount();
+  const reads = deferred<void>();
+  held = reads;
+  const again = mountChat("channel", { submission });
+  expect(
+    again
+      .input()
+      .closest("form")
+      ?.querySelector('.buzz-loading-region[aria-busy="true"]'),
+  ).not.toBeNull();
+  held = undefined;
+  await act(async () => reads.resolve());
+  await choicesLoaded();
 });
 
 it.each(["readable", "unreadable"])(
