@@ -13853,10 +13853,11 @@ describe("gateway turns", () => {
     "x-gw-ctx-community-id": "22222222-2222-4222-8222-222222222222",
   };
 
-  it("steers the active plugin conversation while a different gateway conversation waits", async () => {
+  it("steers the active plugin conversation while other gateway conversations wait", async () => {
     const { f, gatewayed } = routed();
     f.soloChannels.add("channel");
     const otherChannel = "44444444-4444-4444-8444-444444444444";
+    const lastChannel = "55555555-5555-4555-8555-555555555555";
     const { config } = scoped(gatewayed("Call started", null));
     const deliveryFor = (text: string, channel = CHANNEL) => {
       const delivery = gatewayed(text);
@@ -13865,7 +13866,7 @@ describe("gateway turns", () => {
       return {
         ...delivery,
         config,
-        channelId: channel === CHANNEL ? "channel" : "other",
+        channelId: channel === CHANNEL ? "channel" : channel,
         gateway: {
           ...gateway,
           turn: { ...gateway.turn, channel_id: channel, thread_id: null },
@@ -13882,11 +13883,12 @@ describe("gateway turns", () => {
       },
     });
     await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
-    await f.runtime.run(
-      deliveryFor("Close the diagnostics draft", otherChannel),
-    );
-    const otherFollow = f.runtime.run(
-      deliveryFor("Keep the notes", otherChannel),
+    const first = deliveryFor("Close the diagnostics draft", otherChannel);
+    await f.runtime.run(first);
+    const last = deliveryFor("Update the release draft", lastChannel);
+    const lastQueued = f.runtime.run(last);
+    const lastFollow = f.runtime.run(
+      deliveryFor("Keep the notes", lastChannel),
     );
     const cue = pluginWake(f).trigger;
     if (cue.type !== "plugin") throw new Error("Expected plugin wake");
@@ -13915,13 +13917,25 @@ describe("gateway turns", () => {
       headersOf(methods(f, "thread/start")[0])?.["x-gw-ctx-channel-id"],
     ).toBe(CHANNEL);
 
+    const newCallTurn = deliveryFor("Use a different model");
+    await f.runtime.run({ ...newCallTurn, model: "deep-model" });
+    const laterCallInput = f.runtime.run(deliveryFor("Keep the model choice"));
+
     await f.complete(0);
     await vi.waitFor(() => expect(f.starts()).toHaveLength(2));
     expect(inputText(f.starts()[1])).toContain("Close the diagnostics draft");
-    expect(
-      headersOf(methods(f, "thread/resume")[0])?.["x-gw-ctx-channel-id"],
-    ).toBe(otherChannel);
-    await otherFollow;
+    expect(headersOf(methods(f, "thread/resume")[0])).toMatchObject({
+      "x-gw-ctx-channel-id": otherChannel,
+      "x-gw-ctx-message-id": first.gateway.turn.message_id,
+    });
+    await f.complete(1);
+    await vi.waitFor(() => expect(f.starts()).toHaveLength(3));
+    expect(inputText(f.starts()[2])).toContain("Update the release draft");
+    expect(headersOf(methods(f, "thread/resume")[1])).toMatchObject({
+      "x-gw-ctx-channel-id": lastChannel,
+      "x-gw-ctx-message-id": last.gateway.turn.message_id,
+    });
+    await Promise.all([lastQueued, lastFollow]);
     await vi.waitFor(() =>
       expect(methods(f, "turn/steer").map(inputText)).toEqual([
         expect.stringContaining("A second cue"),
@@ -13929,7 +13943,17 @@ describe("gateway turns", () => {
         expect.stringContaining("Keep the notes"),
       ]),
     );
-    await f.complete(1);
+    await f.complete(2);
+    await vi.waitFor(() => expect(f.starts()).toHaveLength(4));
+    expect(inputText(f.starts()[3])).toContain("Use a different model");
+    await laterCallInput;
+    await vi.waitFor(() => {
+      const steers = methods(f, "turn/steer");
+      expect(steers).toHaveLength(4);
+      expect(steers.map(inputText).at(-1)).toContain("Keep the model choice");
+      expect(steers.at(-1)?.params).toMatchObject({ expectedTurnId: "turn-4" });
+    });
+    await f.complete(3);
   });
 
   it("replaces the AI Gateway provider's headers with its own plus each turn's bundle, on start and resume", async () => {

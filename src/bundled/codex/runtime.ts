@@ -322,9 +322,7 @@ type Next = {
 type Lane = {
   tail: Promise<void>;
   /** Turns waiting on `tail` to start. */
-  queued: number;
-  /** The latest of them. */
-  next?: Next;
+  queued: Next[];
   /** Messages behind a turn, each steered or queued in arrival order. */
   steering: Promise<void>;
   /** How many of them are still being placed. */
@@ -436,7 +434,7 @@ function laneFor(entry: Entry, key: string, community: boolean) {
             ...[...entry.lanes.values()].map((other) => other.tail),
           ]).then(() => {})
         : entry.after,
-      queued: 0,
+      queued: [],
       steering: Promise.resolve(),
       behind: 0,
     };
@@ -2150,7 +2148,7 @@ export class CodexRuntime {
       delete lane.voiceOpening;
       if (
         !lane.active &&
-        !lane.queued &&
+        !lane.queued.length &&
         !lane.behind &&
         !lane.voice &&
         entry.lanes.get(key) === lane
@@ -2214,7 +2212,11 @@ export class CodexRuntime {
           await loaded.bridge?.close();
         }
         delete lane.voice;
-        if (!lane.active && !lane.queued && entry.lanes.get(key) === lane)
+        if (
+          !lane.active &&
+          !lane.queued.length &&
+          entry.lanes.get(key) === lane
+        )
           entry.lanes.delete(key);
       })();
       if (rejected && lane.voice) {
@@ -2742,31 +2744,38 @@ export class CodexRuntime {
     const communityLane =
       settings.scope === "community" ? laneFor(entry, key, true) : undefined;
     const activeCommunityTurn = communityLane?.active;
-    const queuedCommunityTurn = communityLane?.queued
-      ? communityLane.next
-      : undefined;
-    const differentConversationWaiting =
-      communityLane?.queued === 1 &&
+    const queuedCommunityTurn = communityLane?.queued.at(-1);
+    const activePluginTurn =
+      communityLane &&
       !communityLane.voice &&
       !communityLane.voiceOpening &&
       activeCommunityTurn &&
       !activeCommunityTurn.finished &&
       !activeCommunityTurn.stopped &&
       activeCommunityTurn.requests[0]?.wake?.type === "plugin" &&
-      activeCommunityTurn.gateway !== undefined &&
-      queuedCommunityTurn &&
-      queuedCommunityTurn.request.conversation.channelId !==
-        activeCommunityTurn.reply.conversation.channelId;
-    // An active plugin conversation can take more input under the same
-    // gateway headers while a different conversation waits for its own turn.
-    const steerActive =
-      differentConversationWaiting &&
-      gatewayMark(request.gateway) === activeCommunityTurn.gateway
+      activeCommunityTurn.gateway !== undefined
         ? activeCommunityTurn
+        : undefined;
+    const incomingGateway = gatewayMark(request.gateway);
+    // A call input can pass work from other conversations. An earlier turn
+    // from this conversation must keep its place ahead of later call inputs.
+    const steerActive =
+      activePluginTurn &&
+      queuedCommunityTurn &&
+      incomingGateway === activePluginTurn.gateway &&
+      communityLane?.queued.every(
+        ({ request }) =>
+          request.conversation.channelId !==
+          activePluginTurn.reply.conversation.channelId,
+      )
+        ? activePluginTurn
         : undefined;
     const nextCommunityTurn = steerActive ? undefined : queuedCommunityTurn;
     const communityTarget =
       nextCommunityTurn?.request ?? activeCommunityTurn?.reply;
+    const targetGateway = nextCommunityTurn
+      ? gatewayMark(nextCommunityTurn.request.gateway)
+      : activeCommunityTurn?.gateway;
     const targetModel = nextCommunityTurn
       ? nextCommunityTurn.request.model
       : activeCommunityTurn?.model;
@@ -2781,6 +2790,9 @@ export class CodexRuntime {
         communityLane.voice ||
         communityLane.voiceOpening ||
         communityTarget.unaddressed ||
+        // Reserve incompatible deliveries immediately so later admissions
+        // can see the actual queue while this call is still running.
+        (activePluginTurn && incomingGateway !== targetGateway) ||
         (request.model && request.model !== targetModel) ||
         (request.effort && request.effort !== targetEffort));
     entry.waiting.add(request);
@@ -2815,7 +2827,7 @@ export class CodexRuntime {
         if (queueCommunity) return;
         const text = textOf(request.event, agent.name);
         const lane = laneFor(entry, key, false);
-        if (lane.active || lane.queued || lane.behind) {
+        if (lane.active || lane.queued.length || lane.behind) {
           const current = lane;
           let queued = false;
           const queue = () => {
@@ -2950,9 +2962,7 @@ export class CodexRuntime {
               // backlog clears in one turn rather than one turn per message.
               const active = communityLane
                 ? await (nextCommunityTurn?.began ?? activeCommunityTurn)
-                : current.queued
-                  ? await current.next?.began
-                  : current.active;
+                : await (current.queued.at(-1)?.began ?? current.active);
               if (!active) return queue();
               const steered = steer(active);
               // The turn ends only once what it may take in is placed.
@@ -2970,10 +2980,7 @@ export class CodexRuntime {
           else current.steering = settled;
           // A follow-up for the waiting conversation must not hold the
           // admission slot until that conversation begins.
-          if (
-            communityLane &&
-            !(differentConversationWaiting && nextCommunityTurn)
-          )
+          if (communityLane && !(activePluginTurn && nextCommunityTurn))
             await settled;
           return;
         }
@@ -3470,18 +3477,17 @@ export class CodexRuntime {
     admitted?: Promise<boolean>,
   ) {
     const current = lane;
-    current.queued++;
     let began!: (active?: Active) => void;
     const next: Next = {
       request,
       began: new Promise((resolve) => (began = resolve)),
       begin: (active) => {
         next.begin = () => {};
-        current.queued--;
+        current.queued.splice(current.queued.indexOf(next), 1);
         began(active);
       },
     };
-    current.next = next;
+    current.queued.push(next);
     const job = lane.tail
       .catch(() => undefined)
       .then(async () => {
