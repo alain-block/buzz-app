@@ -77,6 +77,7 @@ import { subscribeBrokerTraffic } from "./broker-live";
 import { PublishNotSent, PublishRejected } from "./outbox";
 import { httpReadError, ReadError } from "./errors";
 import { ARTIFACT_KIND } from "../agents/agent-config-artifacts";
+import { ARTIFACT_SAVE_LIMIT_ERROR } from "./artifact-event-limits";
 import type { EventTemplate, VerifiedEvent } from "nostr-tools";
 import { directMessageRefusal } from "./direct-message-policy";
 import {
@@ -693,7 +694,22 @@ export async function connectBrokerTransport(
       body: JSON.stringify(template),
       signal,
     });
-    if (!result.ok) throw new Error(`Signing failed (${result.status})`);
+    if (!result.ok) {
+      if (template.kind === ARTIFACT_KIND) {
+        const failure = await readApiFailure(result, (body, status) => {
+          if (
+            status === 413 ||
+            (body &&
+              typeof body === "object" &&
+              "error" in body &&
+              body.error === ARTIFACT_SAVE_LIMIT_ERROR)
+          )
+            return ARTIFACT_SAVE_LIMIT_ERROR;
+        });
+        throw new Error(failure.error);
+      }
+      throw new Error(`Signing failed (${result.status})`);
+    }
     const event = eventDto(await result.json());
     recordServerTiming(result, profiling, event.id);
     return event;
@@ -1435,8 +1451,7 @@ export async function connectBrokerTransport(
       : {}),
     // Artifact saves are the viewer's own kind 45010 events, signed and
     // published through the ordinary routes, which admit that kind and leave
-    // write permission to the relay. Unlike the desktop host, which allows
-    // nearly 512 KiB, the broker body and socket frame cap them at 64 KiB.
+    // write permission to the relay. The broker checks the signed frame.
     ...(session.writeKinds?.includes(ARTIFACT_KIND)
       ? {
           configArtifacts: {

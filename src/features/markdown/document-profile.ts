@@ -1,6 +1,6 @@
 import remarkGfm from "remark-gfm";
 import { parseBuzzLink } from "../navigation/buzz-links";
-import { MAX_MARKDOWN_LENGTH, safeLinkUrl } from "../relay/message-content";
+import { safeLinkUrl } from "../relay/message-content";
 import type { MarkdownProfile } from "./profiles";
 import { guardDocument } from "./guard";
 
@@ -17,10 +17,16 @@ export const DOCUMENT_PROFILE: MarkdownProfile = {
  * can still expand to many cells. */
 export const DOCUMENT_RENDER_CELLS = 10_000;
 
+// A single document can use the full size of a saved Docs body.
+export const DOCUMENT_MARKDOWN_LENGTH = 256 * 1024;
+
 /** Shared bounds for viewing document Markdown and rendering its editor grids. */
-export function fitsDocumentRenderBudget(markdown: string) {
+export function fitsDocumentRenderBudget(
+  markdown: string,
+  maxLength = DOCUMENT_MARKDOWN_LENGTH,
+) {
   return guardDocument(markdown, DOCUMENT_PROFILE, {
-    chars: MAX_MARKDOWN_LENGTH,
+    chars: Math.min(maxLength, DOCUMENT_MARKDOWN_LENGTH),
     cells: DOCUMENT_RENDER_CELLS,
   });
 }

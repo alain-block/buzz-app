@@ -1,5 +1,5 @@
 import type { RelaySession } from "../../features/relay/session";
-import { parseDocUrl, type DocAddress } from "./model";
+import { MAX_DOC_BYTES, parseDocUrl, type DocAddress } from "./model";
 import { useDocImages, useDocsUi } from "./ui";
 import readerStyles from "./DocsPage.module.css";
 
@@ -24,6 +24,7 @@ export function DocMarkdown({
     <div className={readerStyles.markdown}>
       <SafeMarkdown
         content={text}
+        maxLength={MAX_DOC_BYTES}
         scale="document"
         images={images}
         session={session}

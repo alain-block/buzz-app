@@ -15,17 +15,16 @@ import {
 import { composerLinkUrl } from "./composer-link";
 import { mentionDraft, type MentionDraft } from "./mention-draft";
 import { composerMarkdown } from "./composer-markdown";
+import { safeMessageUrl, scanMarkdown } from "../relay/message-content";
 import {
-  MAX_MARKDOWN_LENGTH,
-  safeMessageUrl,
-  scanMarkdown,
-} from "../relay/message-content";
-import { fitsDocumentRenderBudget } from "../markdown/document-profile";
+  DOCUMENT_MARKDOWN_LENGTH,
+  fitsDocumentRenderBudget,
+} from "../markdown/document-profile";
 import { MARKDOWN_IMAGE_LIMIT } from "../markdown/image-options";
 
 /** Use the existing editor schema; unsupported syntax remains editable source. */
 export function documentEditorDraft(markdown: string, renderImages = false) {
-  if (markdown.length > MAX_MARKDOWN_LENGTH) return mentionDraft(markdown);
+  if (markdown.length > DOCUMENT_MARKDOWN_LENGTH) return mentionDraft(markdown);
   const scan = scanMarkdown(markdown);
   const { tooDeep } = scan;
   if (tooDeep) return mentionDraft(markdown);

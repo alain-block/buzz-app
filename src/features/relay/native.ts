@@ -7,6 +7,11 @@ import {
   verifiedProfileAuthority,
   verifiedProfileDiscovery,
 } from "./verified-profile";
+import {
+  ARTIFACT_SAVE_LIMIT_ERROR,
+  artifactFrameFits,
+  artifactFrameLimit,
+} from "./artifact-event-limits";
 import { nativeSocket } from "./native-socket";
 import { nativeIdentityEnabled } from "../identity/service";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
@@ -507,6 +512,7 @@ export async function connectNativeTransport(
     | { sync?: { version?: unknown } }
     | undefined;
   const artifactSync = artifacts?.sync?.version === 1;
+  const artifactFrameBytes = artifactFrameLimit(info);
   const transport = await connectSignedTransport(
     nativeRelaySigner(origin),
     origin,
@@ -664,12 +670,20 @@ export async function connectNativeTransport(
             async sign(event: EventTemplate, signal: AbortSignal) {
               if (event.kind !== ARTIFACT_KIND)
                 throw new Error("Not an artifact");
-              const signed = await writer.sign(event, signal);
+              const signed = await writer
+                .sign(event, signal)
+                .catch((error: unknown) => {
+                  if (error === "Relay event is too large")
+                    throw new Error(ARTIFACT_SAVE_LIMIT_ERROR);
+                  throw error;
+                });
               if (
                 signed.kind !== ARTIFACT_KIND ||
                 signed.pubkey !== transport.viewer
               )
                 throw new Error("Invalid artifact signature");
+              if (!artifactFrameFits(signed, artifactFrameBytes))
+                throw new Error(ARTIFACT_SAVE_LIMIT_ERROR);
               return signed;
             },
             async publish(event: RelayEvent, signal: AbortSignal) {

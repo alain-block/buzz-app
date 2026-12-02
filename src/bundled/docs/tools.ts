@@ -229,7 +229,7 @@ export function docTools(
     ),
     tool(
       "doc_history",
-      "Read retained revisions of a connected doc. Access is the same as the current doc; offset pages are 100 revisions. To restore an older version, read it, then doc_set its contents against the current revision.",
+      "Read retained revisions of a connected doc. Access is the same as the current doc; offset pages are 10 revisions. To restore an older version, read it, then doc_set its contents against the current revision.",
       {
         ...addressFields,
         offset: { type: "integer", minimum: 0, maximum: 10000 },

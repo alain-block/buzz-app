@@ -13,6 +13,7 @@ import { PublishRejected } from "../../features/relay/outbox";
 import { createDocLinkTitles } from "./doc-link-titles";
 import {
   DocConflict,
+  DOC_BODY_PAGE,
   DOC_KIND,
   DOC_LABEL,
   DOC_PAGE,
@@ -101,6 +102,8 @@ export function createDocsWorkspace(session: RelaySession) {
     return events;
   };
   const read: DocRead = snapshot;
+  const backgroundRead: DocRead = (filters, caller) =>
+    snapshot(filters, caller, "background");
   const publish = async (
     template: Parameters<DocPublish>[0],
     caller?: AbortSignal,
@@ -470,23 +473,16 @@ export function createDocsWorkspace(session: RelaySession) {
     );
     if (!readable.length) return [];
     const expected = new Set(readable.map(docKey));
-    const events = await snapshot(
-      [
-        {
-          kinds: [DOC_KIND],
-          "#h": readable.map((address) => address.channel),
-          "#d": readable.map((address) => address.id),
-          limit: readable.length,
-          consistency: "strong",
-        },
-      ],
-      active,
-      "background",
-    );
-    return events.flatMap((event) => {
-      const head = parseDoc(event);
-      return head && expected.has(docKey(head)) ? [head] : [];
-    });
+    const heads: Doc[] = [];
+    for (let offset = 0; offset < readable.length; offset += DOC_BODY_PAGE) {
+      const batch = readable.slice(offset, offset + DOC_BODY_PAGE);
+      const events = await readDocHeads(backgroundRead, batch, active);
+      for (const event of events) {
+        const head = parseDoc(event);
+        if (head && expected.has(docKey(head))) heads.push(head);
+      }
+    }
+    return heads;
   }
   const list = (cursor?: Cursor, caller?: AbortSignal) =>
     readDocsPage(
@@ -529,6 +525,25 @@ export function createDocsWorkspace(session: RelaySession) {
   };
 }
 export type DocsWorkspace = ReturnType<typeof createDocsWorkspace>;
+
+function readDocHeads(
+  read: DocRead,
+  addresses: readonly DocAddress[],
+  signal?: AbortSignal,
+) {
+  return read(
+    [
+      {
+        kinds: [DOC_KIND],
+        "#h": addresses.map((address) => address.channel),
+        "#d": addresses.map((address) => address.id),
+        limit: addresses.length,
+        consistency: "strong",
+      },
+    ],
+    signal,
+  );
+}
 
 /** The same paged discovery for people and agents, always as its actual reader. */
 export async function readDocsPage(
@@ -592,28 +607,12 @@ export async function readDocsPage(
     return address && independentDocStorage(address, event) ? [address] : [];
   });
   const docs: Doc[] = [];
-  if (addresses.length) {
-    const events = await read(
-      [
-        {
-          kinds: [DOC_KIND],
-          "#h": addresses.map((item) => item.channel),
-          "#d": addresses.map((item) => item.id),
-          limit: DOC_PAGE,
-          consistency: "strong",
-        },
-      ],
-      caller,
-    );
-    for (const event of events) {
+  const expected = new Set(addresses.map(docKey));
+  for (let offset = 0; offset < addresses.length; offset += DOC_BODY_PAGE) {
+    const batch = addresses.slice(offset, offset + DOC_BODY_PAGE);
+    for (const event of await readDocHeads(read, batch, caller)) {
       const doc = parseDoc(event);
-      if (
-        doc &&
-        addresses.some(
-          (item) => item.id === doc.id && item.channel === doc.channel,
-        )
-      )
-        docs.push(doc);
+      if (doc && expected.has(docKey(doc))) docs.push(doc);
     }
   }
   return {

@@ -1,10 +1,15 @@
 import type { EventData, ReadFilter } from "../../features/relay/events";
+import { ARTIFACT_RELAY_CONTENT_BYTES } from "../../features/relay/artifact-event-limits";
 
 export const DOC_KIND = 45010;
 export const DOC_TYPE = "buzz.doc";
 export const DOC_LABEL = "buzz.docs";
 export const DOC_PAGE = 100;
-export const MAX_DOC_BYTES = 32_768;
+// Ten app-published frames use at most 5 MiB of the 8 MiB read budget.
+export const DOC_BODY_PAGE = 10;
+export const MAX_DOC_BYTES = ARTIFACT_RELAY_CONTENT_BYTES;
+export const DOC_SIZE_LIMIT_MESSAGE =
+  "Buzz saves up to 256 KiB per doc. Shorten this doc or split it into multiple docs.";
 export const UUID =
   /^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 export const PUBKEY = /^[0-9a-f]{64}$/;
@@ -21,7 +26,8 @@ const envelope = new Set([
   "auth",
   "ms",
 ]);
-const bytes = (text: string) => new TextEncoder().encode(text).length;
+export const docTextBytes = (text: string) =>
+  new TextEncoder().encode(text).byteLength;
 
 export type DocEvent = Pick<
   EventData,
@@ -130,7 +136,7 @@ export function parseDoc(event: DocEvent): Doc | undefined {
   const deleted = op === "delete";
   const title = docTag(event, "title");
   if (
-    (!deleted && (!title?.trim() || bytes(title) > 512)) ||
+    (!deleted && (!title?.trim() || docTextBytes(title) > 512)) ||
     (deleted && event.content !== "")
   )
     return;
@@ -143,15 +149,16 @@ export function parseDoc(event: DocEvent): Doc | undefined {
     deleted,
     editable:
       deleted ||
-      (docTag(event, "doc") === "1" && bytes(event.content) <= MAX_DOC_BYTES),
+      (docTag(event, "doc") === "1" &&
+        docTextBytes(event.content) <= MAX_DOC_BYTES),
     event,
   };
 }
 export function validateDraft(draft: DocDraft) {
-  if (!draft.title.trim() || bytes(draft.title) > 512)
+  if (!draft.title.trim() || docTextBytes(draft.title) > 512)
     throw new Error("Give the doc a title of at most 512 bytes.");
-  if (bytes(draft.markdown) > MAX_DOC_BYTES)
-    throw new Error("Keep this doc under 32 KiB of Markdown.");
+  if (docTextBytes(draft.markdown) > MAX_DOC_BYTES)
+    throw new Error(DOC_SIZE_LIMIT_MESSAGE);
 }
 export function docTemplate(
   address: DocAddress,
@@ -202,13 +209,12 @@ export function docTemplate(
       ? []
       : [["title", draft.title.trim()], ["doc", "1"], ...extra]),
   ];
-  // Leave room for host-supplied attestation and the complete 64 KiB frame.
   const template = {
     kind: DOC_KIND,
     content: operation === "delete" ? "" : draft.markdown,
     tags,
   };
-  if (tags.length > 250 || bytes(JSON.stringify(template)) > 60_000)
+  if (tags.length > 250)
     throw new Error("This doc and its metadata exceed the save limit.");
   return template;
 }
@@ -303,7 +309,7 @@ export async function readDocHistory(
         artifact: "history",
         "#h": [address.channel],
         "#d": [address.id],
-        limit: DOC_PAGE,
+        limit: DOC_BODY_PAGE,
         offset,
       },
     ],
@@ -318,7 +324,7 @@ export async function readDocHistory(
     throw new Error("History contains an unsupported revision.");
   return {
     revisions: docs as Doc[],
-    more: events.length === DOC_PAGE && offset < 10_000,
-    limited: events.length === DOC_PAGE && offset === 10_000,
+    more: events.length === DOC_BODY_PAGE && offset < 10_000,
+    limited: events.length === DOC_BODY_PAGE && offset === 10_000,
   };
 }

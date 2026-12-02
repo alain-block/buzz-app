@@ -48,6 +48,7 @@ export type DocsPageProps = {
   author(doc: Doc): Parameters<typeof DocAuthor>[0];
   items: readonly { id: string; label: string; content: ReactNode }[];
   selected: string;
+  headerActionsRef: (element: HTMLDivElement | null) => void;
   query: string;
   trash: boolean;
   searchRef: RefObject<HTMLElement | null>;
@@ -73,6 +74,7 @@ export function DocsPage({
   author,
   items,
   selected,
+  headerActionsRef,
   query,
   trash,
   searchRef,
@@ -274,6 +276,7 @@ export function DocsPage({
                 onClick={browse}
               />
             }
+            actions={<div ref={headerActionsRef} />}
           />
           {items.map((item) => (
             <div

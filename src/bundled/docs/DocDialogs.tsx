@@ -15,7 +15,7 @@ import { avatarMedia } from "../../shared/avatar-source";
 import { DocAuthor, DocTime } from "./DocMetadata";
 import readerStyles from "./DocsPage.module.css";
 import { useDocImages, useDocsUi } from "./ui";
-import { docUrl, type Doc } from "./model";
+import { DOC_BODY_PAGE, MAX_DOC_BYTES, docUrl, type Doc } from "./model";
 import type { DocsWorkspace } from "./workspace";
 import { Avatar } from "../../shared/design-system/ui/Avatar";
 import { Button } from "../../shared/design-system/ui/Button";
@@ -279,6 +279,7 @@ export function DocRevisionPreview({
         {revision.markdown ? (
           <Markdown
             content={revision.markdown}
+            maxLength={MAX_DOC_BYTES}
             scale="document"
             images={images}
             session={workspace.session}
@@ -406,7 +407,7 @@ export function DocHistoryMenu({
             disabled={busy}
             closeOnClick={false}
             onClick={() => {
-              setOffset(offset + 100);
+              setOffset(offset + DOC_BODY_PAGE);
             }}
           >
             Load older revisions
@@ -422,7 +423,7 @@ export function DocHistoryMenu({
             disabled={busy}
             closeOnClick={false}
             onClick={() => {
-              setOffset(Math.max(0, offset - 100));
+              setOffset(Math.max(0, offset - DOC_BODY_PAGE));
             }}
           >
             Newer revisions
