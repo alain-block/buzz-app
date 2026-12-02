@@ -321,7 +321,7 @@ type Next = {
 };
 type Lane = {
   tail: Promise<void>;
-  /** Turns waiting on `tail` to start; steering past them would reorder. */
+  /** Turns waiting on `tail` to start. */
   queued: number;
   /** The latest of them. */
   next?: Next;
@@ -2742,9 +2742,29 @@ export class CodexRuntime {
     const communityLane =
       settings.scope === "community" ? laneFor(entry, key, true) : undefined;
     const activeCommunityTurn = communityLane?.active;
-    const nextCommunityTurn = communityLane?.queued
+    const queuedCommunityTurn = communityLane?.queued
       ? communityLane.next
       : undefined;
+    const differentConversationWaiting =
+      communityLane?.queued === 1 &&
+      !communityLane.voice &&
+      !communityLane.voiceOpening &&
+      activeCommunityTurn &&
+      !activeCommunityTurn.finished &&
+      !activeCommunityTurn.stopped &&
+      activeCommunityTurn.requests[0]?.wake?.type === "plugin" &&
+      activeCommunityTurn.gateway !== undefined &&
+      queuedCommunityTurn &&
+      queuedCommunityTurn.request.conversation.channelId !==
+        activeCommunityTurn.reply.conversation.channelId;
+    // An active plugin conversation can take more input under the same
+    // gateway headers while a different conversation waits for its own turn.
+    const steerActive =
+      differentConversationWaiting &&
+      gatewayMark(request.gateway) === activeCommunityTurn.gateway
+        ? activeCommunityTurn
+        : undefined;
+    const nextCommunityTurn = steerActive ? undefined : queuedCommunityTurn;
     const communityTarget =
       nextCommunityTurn?.request ?? activeCommunityTurn?.reply;
     const targetModel = nextCommunityTurn
@@ -2923,8 +2943,9 @@ export class CodexRuntime {
           };
           current.behind++;
           // Startup and history reads stay ordered without holding Agents delivery.
-          const accepted = current.steering
+          const accepted = (steerActive?.steering ?? current.steering)
             .then(async () => {
+              if (steerActive) return steer(steerActive);
               // Behind a queued turn, a message joins it once it starts, so a
               // backlog clears in one turn rather than one turn per message.
               const active = communityLane
@@ -2942,10 +2963,18 @@ export class CodexRuntime {
               await steered;
             })
             .finally(() => current.behind--);
-          current.steering = accepted.catch((error) =>
+          const settled = accepted.catch((error) =>
             console.error("Codex steering failed", error),
           );
-          if (communityLane) await current.steering;
+          if (steerActive) steerActive.steering = settled;
+          else current.steering = settled;
+          // A follow-up for the waiting conversation must not hold the
+          // admission slot until that conversation begins.
+          if (
+            communityLane &&
+            !(differentConversationWaiting && nextCommunityTurn)
+          )
+            await settled;
           return;
         }
         this.start(request, text, key, lane, entry);

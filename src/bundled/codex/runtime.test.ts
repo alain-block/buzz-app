@@ -13853,6 +13853,85 @@ describe("gateway turns", () => {
     "x-gw-ctx-community-id": "22222222-2222-4222-8222-222222222222",
   };
 
+  it("steers the active plugin conversation while a different gateway conversation waits", async () => {
+    const { f, gatewayed } = routed();
+    f.soloChannels.add("channel");
+    const otherChannel = "44444444-4444-4444-8444-444444444444";
+    const { config } = scoped(gatewayed("Call started", null));
+    const deliveryFor = (text: string, channel = CHANNEL) => {
+      const delivery = gatewayed(text);
+      const gateway = delivery.gateway;
+      if (!gateway) throw new Error("Expected gateway delivery");
+      return {
+        ...delivery,
+        config,
+        channelId: channel === CHANNEL ? "channel" : "other",
+        gateway: {
+          ...gateway,
+          turn: { ...gateway.turn, channel_id: channel, thread_id: null },
+        },
+      };
+    };
+    const initial = deliveryFor("Call started");
+    await f.runtime.run({
+      ...initial,
+      trigger: pluginWake(f).trigger,
+      gateway: {
+        ...initial.gateway,
+        turn: { ...initial.gateway.turn, message_id: null },
+      },
+    });
+    await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
+    await f.runtime.run(
+      deliveryFor("Close the diagnostics draft", otherChannel),
+    );
+    const otherFollow = f.runtime.run(
+      deliveryFor("Keep the notes", otherChannel),
+    );
+    const cue = pluginWake(f).trigger;
+    if (cue.type !== "plugin") throw new Error("Expected plugin wake");
+    const cueDelivery = deliveryFor("A second cue");
+    const cueFollow = f.runtime.run({
+      ...cueDelivery,
+      trigger: { ...cue, id: "e".repeat(64), text: "A second cue" },
+      gateway: {
+        ...cueDelivery.gateway,
+        turn: { ...cueDelivery.gateway.turn, message_id: null },
+      },
+    });
+
+    const follow = f.runtime.run(
+      deliveryFor("Are you receiving these messages?"),
+    );
+    await vi.waitFor(() =>
+      expect(methods(f, "turn/steer").map(inputText)).toEqual([
+        expect.stringContaining("A second cue"),
+        expect.stringContaining("Are you receiving these messages?"),
+      ]),
+    );
+    await Promise.all([cueFollow, follow]);
+    expect(f.starts()).toHaveLength(1);
+    expect(
+      headersOf(methods(f, "thread/start")[0])?.["x-gw-ctx-channel-id"],
+    ).toBe(CHANNEL);
+
+    await f.complete(0);
+    await vi.waitFor(() => expect(f.starts()).toHaveLength(2));
+    expect(inputText(f.starts()[1])).toContain("Close the diagnostics draft");
+    expect(
+      headersOf(methods(f, "thread/resume")[0])?.["x-gw-ctx-channel-id"],
+    ).toBe(otherChannel);
+    await otherFollow;
+    await vi.waitFor(() =>
+      expect(methods(f, "turn/steer").map(inputText)).toEqual([
+        expect.stringContaining("A second cue"),
+        expect.stringContaining("Are you receiving these messages?"),
+        expect.stringContaining("Keep the notes"),
+      ]),
+    );
+    await f.complete(1);
+  });
+
   it("replaces the AI Gateway provider's headers with its own plus each turn's bundle, on start and resume", async () => {
     const { f, gatewayed } = routed();
     const first = gatewayed("@Codex one");
