@@ -172,12 +172,11 @@ export type ThreadPanelProps = {
 const THREAD_FAILED = "This thread didn’t load.";
 
 /** Whether replies new to this snapshot can be counted as live arrivals. A
- * strict window holds the newest replies from its first read, and still holds
- * them while an older page loads or has failed. A refresh may replace the
- * rows, and a view over its memory limit or missing its root has dropped them. */
+ * window holds the newest replies from its first read, and still holds them
+ * while an older page loads or has failed. A refresh may replace the rows,
+ * and a view over its memory limit or missing its root has dropped them. */
 function countsArrivals(snapshot: ThreadSnapshot) {
-  if (snapshot.direction !== "older")
-    return snapshot.status === "ready" && !snapshot.canLoadMore;
+  if (!snapshot.direction) return snapshot.status === "ready";
   if (snapshot.resumed) return false;
   return (
     snapshot.status === "ready" ||
@@ -1346,9 +1345,7 @@ function ThreadMessages({
     // decision asked for is in flight.
     if (
       snapshot.readKind === "older" ||
-      (!(snapshot.root && snapshot.direction) &&
-        (snapshot.status !== "ready" ||
-          (snapshot.direction !== "older" && snapshot.canLoadMore)))
+      (!(snapshot.root && snapshot.direction) && snapshot.status !== "ready")
     )
       return;
     // An inactive reader reads nothing. Shown, it is a preview and gets no
@@ -1388,8 +1385,7 @@ function ThreadMessages({
     if (known && snapshot.resumed) return;
     // With unread known in the thread, only a thread-wide read reaching the
     // oldest loaded reply shows that older replies are read: one read alone,
-    // or the viewer's own, does not. A legacy walk reads forward from the
-    // oldest reply.
+    // or the viewer's own, does not.
     const oldest = snapshot.replies[0];
     // A reply marked unread is unread whatever the frontier says; one the
     // store knows of outside the loaded rows is older than them.
@@ -1401,7 +1397,6 @@ function ThreadMessages({
       since ?? session.unread.threadReadThrough(channelId, messageId);
     if (
       known &&
-      snapshot.direction === "older" &&
       (snapshot.canLoadMore || snapshot.limited) &&
       oldest &&
       (unreadOlder || oldest.createdAt > readThrough)
@@ -1690,15 +1685,6 @@ function ThreadMessages({
     },
     [videoOwner, videoAttachment, onOpenMediaReview, openRootMedia],
   );
-  // Only legacy traversal is eager. Strict windows open at the newest page.
-  useEffect(() => {
-    if (
-      snapshot.direction !== "older" &&
-      snapshot.status === "ready" &&
-      snapshot.canLoadMore
-    )
-      void view.loadMore();
-  }, [view, snapshot]);
   useLayoutEffect(() => {
     const previous = previousReplies.current;
     const complete = countsArrivals(snapshot);
@@ -1765,8 +1751,7 @@ function ThreadMessages({
       // first page lands. Later pages and repairs keep presented rows showing.
       (!positioned.current &&
         !(snapshot.root && snapshot.direction) &&
-        (snapshot.status !== "ready" ||
-          (snapshot.direction !== "older" && snapshot.canLoadMore))) ||
+        snapshot.status !== "ready") ||
       (!positioned.current && unreadBoundary === undefined && !openLatest)
     )
       return;
@@ -1940,8 +1925,8 @@ function ThreadMessages({
       if (snapshot.status !== "loading" && !snapshot.canLoadMore)
         targetAnchor.current = undefined;
     }
-    // Initial positioning waits for one strict page or the legacy bounded walk.
-    // subsequent live changes follow only while the reader is at the bottom.
+    // Initial positioning waits for the first page; subsequent live changes
+    // follow only while the reader is at the bottom.
     // Each opening's line is placed once, when decided.
     const placing = unreadBoundary !== undefined && placed.current !== boundary;
     if (placing) placed.current = boundary;
@@ -2068,10 +2053,7 @@ function ThreadMessages({
       (navigation && !rootTarget && revealed.current !== navigation.signal)
     )
       return;
-    if (
-      snapshot.status === "ready" &&
-      (snapshot.direction === "older" || !snapshot.canLoadMore)
-    ) {
+    if (snapshot.status === "ready") {
       readingSettled.current = true;
       readingPositioned(scroller.current);
     }
@@ -2524,7 +2506,6 @@ function ThreadMessages({
     if (
       !element ||
       !olderDemand.current ||
-      snapshot.direction !== "older" ||
       snapshot.status !== "ready" ||
       !snapshot.canLoadMore ||
       element.scrollTop >
@@ -2618,7 +2599,6 @@ function ThreadMessages({
     const eligible =
       !revealSelected &&
       !snapshot.seeking &&
-      snapshot.direction === "older" &&
       snapshot.status === "ready" &&
       snapshot.canLoadMore;
     fillAfterResize.current = eligible ? fill : undefined;
