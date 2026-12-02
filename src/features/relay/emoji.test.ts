@@ -871,7 +871,7 @@ it("a rejected guarded write does not claim the name or block a later guarded ad
   await vi.waitFor(() => expect(h.wire.pending).toHaveLength(1));
   h.ownRead().respond([]);
   await failed;
-  expect(h.emoji.snapshot().mine).toEqual([]);
+  expect(h.emoji.snapshot()).toMatchObject({ entries: [], mine: [] });
   const next = h.emoji.add?.("party", "https://a.test/new.png", {
     replace: false,
   });
@@ -1054,6 +1054,40 @@ it("maps an add that outlives its deadline to the reference timeout copy", async
     timeout.mockRestore();
   }
 });
+it("shows a guarded add acknowledged at its deadline and keeps it on retry", async () => {
+  const h = authoring();
+  const ready = h.emoji.ensure();
+  h.wire.next().respond([]);
+  await ready;
+
+  const deadline = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+  h.publish.mockImplementationOnce(async () => {
+    deadline.abort(new DOMException("timed out", "TimeoutError"));
+  });
+  const timedOut = expect(
+    h.emoji.add?.("party", url, { replace: false }),
+  ).rejects.toThrow("Timed out while adding emoji.");
+  await vi.waitFor(() => expect(h.wire.pending).toHaveLength(1));
+  h.ownRead().respond([]);
+  await timedOut;
+
+  const entry = { shortcode: "party", url };
+  expect(h.emoji.snapshot()).toMatchObject({
+    status: "ready",
+    entries: [entry],
+    mine: [entry],
+  });
+  const retry = expect(
+    h.emoji.add?.("party", "https://a.test/new.png", { replace: false }),
+  ).rejects.toMatchObject({ code: "emoji_name_taken" });
+  await vi.waitFor(() => expect(h.wire.pending).toHaveLength(1));
+  h.ownRead().respond([]); // The relay has not indexed the first write yet.
+  await retry;
+  expect(h.sign).toHaveBeenCalledTimes(1);
+  expect(h.publish).toHaveBeenCalledTimes(1);
+  expect(h.emoji.snapshot()).toMatchObject({ entries: [entry], mine: [entry] });
+});
 it("dispose fails running and queued adds without publishing", async () => {
   const h = authoring();
   const running = h.emoji.add?.("one", "https://a.test/1.png");
@@ -1067,6 +1101,22 @@ it("dispose fails running and queued adds without publishing", async () => {
   );
   expect(h.sign).not.toHaveBeenCalled();
   expect(h.publish).not.toHaveBeenCalled();
+});
+it("does not restore the catalog when a publish finishes after disposal", async () => {
+  const h = authoring();
+  h.publish.mockImplementationOnce(async () => h.dispose());
+  const failed = expect(
+    h.emoji.add?.("party", url, { replace: false }),
+  ).rejects.toThrow("Failed to add emoji.");
+  await vi.waitFor(() => expect(h.wire.pending).toHaveLength(1));
+  h.ownRead().respond([]);
+  await failed;
+  expect(h.publish).toHaveBeenCalledTimes(1);
+  expect(h.emoji.snapshot()).toMatchObject({
+    status: "idle",
+    entries: [],
+    mine: [],
+  });
 });
 it("serializes concurrent adds so a stale own-set read cannot drop an earlier addition", async () => {
   const h = authoring();

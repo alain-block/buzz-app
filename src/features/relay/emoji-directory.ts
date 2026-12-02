@@ -257,9 +257,12 @@ export function createEmojiDirectory(
         throw new Error(failure);
       signal.throwIfAborted();
       await writer.publish(event, signal);
-      if (!closed) acknowledgedOwn = newer(acknowledgedOwn, event);
+      // An acknowledged write belongs in the open catalog even if its caller times out.
+      if (!closed) {
+        acknowledgedOwn = newer(acknowledgedOwn, event);
+        accept([event]);
+      }
       signal.throwIfAborted();
-      accept([event]);
       return shortcode;
     } catch (error) {
       if (error instanceof EmojiNameTaken) throw error;
