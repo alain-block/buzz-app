@@ -1,5 +1,5 @@
 import { test, expect } from "./fixture.mjs";
-import { open } from "./timeline.mjs";
+import { end, open } from "./timeline.mjs";
 
 // The viewer's own agent: only its latest details message opens on its own.
 test.use({
@@ -124,6 +124,9 @@ test("a details message that shows as text past a parse limit folds to its brief
   await less.click();
   await expect(more).toHaveAttribute("aria-expanded", "false");
   expect((await lines(other)).shown).toBeCloseTo(4, 0);
+  // Show more is reading intent, so the timeline stopped following. Go back
+  // to the latest message, so the list draws each new message below.
+  await end(page);
   // Past the depth limit: three lines of text, and the last one wraps.
   const wrapped = `Plain brief [^1]\n\n[^1]: ${"- ".repeat(5_000)}x`;
   const deep = app.append(
@@ -189,6 +192,9 @@ test("a details message that shows as text past a parse limit folds to its brief
     row(page, own).getByRole("button", { name: "Show less", exact: true }),
   ).toHaveAttribute("aria-expanded", "true");
   expect((await lines(own)).shown).toBeGreaterThan(60);
+  // Taller than the view, it stopped the timeline at its start. Go back to
+  // the latest message again.
+  await end(page);
   // So does one with few lines of text that wrap to many.
   const ownWrapped = post(app, wrapped);
   await expect(
