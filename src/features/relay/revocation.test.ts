@@ -257,6 +257,12 @@ it("purges an abandoned chat's observed rows before publishing, while unrelated 
   const refresh = other.refresh();
   const request = h.next();
 
+  const revoked: string[][] = [];
+  const stopFollowing = h.session.artifacts.follow(
+    [id, "a"],
+    () => {},
+    (ids) => revoked.push([...ids]),
+  );
   let observedOnRemoval: readonly string[] | undefined;
   h.session.channels.subscribeList(() => {
     if (
@@ -268,6 +274,8 @@ it("purges an abandoned chat's observed rows before publishing, while unrelated 
   expect(view.snapshot().events).toEqual([]);
   expect(observedOnRemoval).toEqual([]);
   expect(h.session.observe(filters).snapshot().events).toEqual([]);
+  expect(revoked).toEqual([[id]]);
+  stopFollowing();
   const kept = message(alice, "a", "Other chat", 12);
   request.respond([kept]);
   await refresh;
@@ -275,6 +283,14 @@ it("purges an abandoned chat's observed rows before publishing, while unrelated 
     status: "ready",
     events: [{ id: kept.id }],
   });
+  const fresh = message(alice, id, "New grant", 14);
+  h.emit([roster(relay, id, [viewer.pubkey], 13), fresh]);
+  expect(
+    h.session
+      .observe(filters)
+      .snapshot()
+      .events.map((event) => event.id),
+  ).toEqual([fresh.id, kept.id]);
 });
 
 it("processes access loss before reconciling other events in the same live batch", () => {

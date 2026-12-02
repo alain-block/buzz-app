@@ -183,6 +183,8 @@ import {
 } from "./projection";
 import { freezeArray } from "../../shared/freeze-array.ts";
 
+const EMPTY_LOCAL_WRITES: readonly OutgoingEvent[] = Object.freeze([]);
+
 export type EventViewSnapshot = Readonly<{
   status: "idle" | "loading" | "ready" | "error";
   events: readonly VisibleEvent[];
@@ -458,8 +460,7 @@ export function createRelaySession(
           },
         )
       : undefined;
-  const emptyLocal: readonly OutgoingEvent[] = Object.freeze([]);
-  const rawLocal = () => writes?.local.snapshot() ?? emptyLocal;
+  const rawLocal = () => writes?.local.snapshot() ?? EMPTY_LOCAL_WRITES;
   let retainedChannelEvents: () => readonly RelayEvent[] = () => [];
   let retainedChannelEvent: (id: string) => RelayEvent | undefined = () =>
     undefined;
@@ -547,11 +548,11 @@ export function createRelaySession(
   }
   /** The local writes views may show. An unchanged result keeps its identity,
    * so a view can tell that nothing it projects from them changed. */
-  let shownLocal = emptyLocal;
+  let shownLocal = EMPTY_LOCAL_WRITES;
   const local = () => {
     const raw = rawLocal();
     if (!raw.length) {
-      shownLocal = emptyLocal;
+      shownLocal = EMPTY_LOCAL_WRITES;
       return shownLocal;
     }
     const visible = visibility();
@@ -564,7 +565,7 @@ export function createRelaySession(
       next.length !== shownLocal.length ||
       next.some((item, index) => item !== shownLocal[index])
     )
-      shownLocal = Object.freeze(next);
+      shownLocal = freezeArray(next);
     return shownLocal;
   };
   const localViews = writes
@@ -666,6 +667,7 @@ export function createRelaySession(
   function abandonAccess(commit: () => void) {
     deferAccessNotifications(() => {
       batchLocal = undefined;
+      // A later grant must not bring back evidence from the abandoned start.
       purgeRecent(visibility());
       // Losing a pending chat's provisional access does not retire other reads
       // or writes. Only the observed projections need to recheck what they hold.
@@ -3589,8 +3591,8 @@ export function createRelaySession(
        * while followed, system channels too.
        * Replay included, so one saved while a route comes up still arrives.
        * Never a complete set; finite reads own catch-up. `revoked` hears the
-       * followed channels an accepted access change took away, whose own
-       * metadata and roster are no longer delivered. */
+       * followed channels an accepted access change took away, including a
+       * pending chat that loses access when its start fails. */
       follow(
         channelIds: readonly string[],
         listener: (events: readonly RelayEvent[]) => void,
