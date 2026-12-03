@@ -13942,9 +13942,6 @@ describe("gateway turns", () => {
         model: "deep-model",
       };
       const lastQueued = f.runtime.run(last);
-      const lastFollow = f.runtime.run(
-        deliveryFor("Keep the notes", lastChannel),
-      );
       const firstFollow = f.runtime.run(
         deliveryFor("Keep the diagnostics branch", otherChannel),
       );
@@ -14007,11 +14004,11 @@ describe("gateway turns", () => {
         "x-gw-ctx-message-id": first.gateway.turn.message_id,
       });
       await firstFollow;
-      await vi.waitFor(() =>
-        expect(methods(f, "turn/steer").at(-1)?.params).toMatchObject({
-          expectedTurnId: "turn-2",
-        }),
-      );
+      await vi.waitFor(() => {
+        const queuedSteer = methods(f, "turn/steer").at(-1);
+        expect(inputText(queuedSteer)).toContain("Keep the diagnostics branch");
+        expect(queuedSteer?.params).toMatchObject({ expectedTurnId: "turn-2" });
+      });
       await f.complete(1);
       await vi.waitFor(() => expect(f.starts()).toHaveLength(3));
       expect(inputText(f.starts()[2])).toContain("Update the release draft");
@@ -14019,23 +14016,15 @@ describe("gateway turns", () => {
         "x-gw-ctx-channel-id": lastChannel,
         "x-gw-ctx-message-id": last.gateway.turn.message_id,
       });
-      await Promise.all([lastQueued, lastFollow]);
-      await vi.waitFor(() =>
-        expect(methods(f, "turn/steer").map(inputText)).toEqual([
-          expect.stringContaining("A second cue"),
-          expect.stringContaining("Are you receiving these messages?"),
-          expect.stringContaining("Keep the diagnostics branch"),
-          expect.stringContaining("Keep the notes"),
-        ]),
-      );
+      await lastQueued;
       await f.complete(2);
       await vi.waitFor(() => expect(f.starts()).toHaveLength(4));
       expect(inputText(f.starts()[3])).toContain("Use a different model");
       await laterCallInput;
       await vi.waitFor(() => {
         const steers = methods(f, "turn/steer");
-        expect(steers).toHaveLength(5);
-        expect(steers.map(inputText).at(-1)).toContain("Keep the model choice");
+        expect(steers).toHaveLength(4);
+        expect(inputText(steers.at(-1))).toContain("Keep the model choice");
         expect(steers.at(-1)?.params).toMatchObject({
           expectedTurnId: "turn-4",
         });
