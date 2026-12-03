@@ -145,6 +145,7 @@ test.describe("workspace heading resize", () => {
     const workspace = page.locator('[data-sidebar-section="group:planning"]');
     const heading = workspace.locator(".navigation-section-heading");
     const disclosure = heading.locator("details");
+    const actions = heading.locator(".navigation-section-heading-actions");
     const caret = disclosure.locator("summary > [data-navigation-reveal]");
     const arrow = workspace.getByRole("button", {
       name: `New options in ${title}`,
@@ -163,11 +164,16 @@ test.describe("workspace heading resize", () => {
       for (const width of ["Home", "End"]) {
         await handle.press(width);
         const label = heading.getByText(title, { exact: true });
-        // The Plugins card above can push this workspace below the fold, and
-        // hovering would scroll it into view; measure it where it will stay.
-        await heading.scrollIntoViewIfNeeded();
-        const resting = await label.boundingBox();
+        // Locator hover may scroll and retry even after scrollIntoViewIfNeeded.
+        // Finish that positioning before measuring, then reveal with a raw
+        // pointer move so no auto-scroll can invalidate the resting coordinates.
         await heading.hover();
+        await page.mouse.move(800, 600);
+        await expect(actions).toHaveCSS("opacity", "0");
+        const resting = await label.boundingBox();
+        expect(resting).not.toBeNull();
+        await page.mouse.move(resting.x + 4, resting.y + 4);
+        await expect(actions).toHaveCSS("opacity", "1");
         await expect(arrow).toBeVisible();
         expect(await label.boundingBox()).toEqual(resting);
         await expect
