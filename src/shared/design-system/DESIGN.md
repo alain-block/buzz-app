@@ -112,6 +112,15 @@ fits, add one with both light and dark values. Tailwind's stock palette is
 removed, and older names such as `text-tertiary` are aliases kept for existing
 callers. Opacity is not how you reach a subtler colour: add the step instead.
 
+### Surface palettes
+
+The host's **Surface palette** preference selects the neutral ladder in
+`styles/tokens.css`: Neutral is the unchanged default; Desert pairs warm light
+surfaces with mineral dark surfaces. It is independent of mode, accent and vibe.
+Features keep using semantic roles and shared components, never palette-specific
+selectors. Artwork remains a backdrop contribution, not a control reskin.
+The contrast check covers every palette with every accent and vibe in both modes.
+
 ## Type
 
 Use complete type roles such as `text-body`, `text-caption` and

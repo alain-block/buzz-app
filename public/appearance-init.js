@@ -46,6 +46,14 @@
     /* The default accent remains usable without storage. */
   }
   document.documentElement.dataset.accent = accent;
+  let palette = "neutral";
+  try {
+    if (localStorage.getItem("buzz-surface-palette.v1") === "desert")
+      palette = "desert";
+  } catch {
+    /* The neutral surface palette remains usable without storage. */
+  }
+  document.documentElement.dataset.surfacePalette = palette;
   let contrast = "low";
   try {
     const saved = localStorage.getItem("buzz-contrast.v1");

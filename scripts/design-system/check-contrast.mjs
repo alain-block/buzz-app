@@ -333,6 +333,7 @@ function declarationsByMode(
   source = css,
   accent = DEFAULT_ACCENT,
   level = BASELINE_LEVEL,
+  palette = "neutral",
 ) {
   const light = new Map();
   const dark = new Map();
@@ -344,9 +345,13 @@ function declarationsByMode(
     if (
       owner !== ":root" &&
       owner !== ".dark" &&
-      !/\[data-(?:accent|color-level)="/.test(selector)
+      !/\[data-(?:accent|color-level|surface-palette)="/.test(selector)
     )
       continue;
+    const surfacePalette = /\[data-surface-palette="([a-z]+)"\]/.exec(
+      selector,
+    )?.[1];
+    if (surfacePalette && surfacePalette !== palette) continue;
     const family = /\[data-accent="([a-z]+)"\]/.exec(selector)?.[1];
     if (family && family !== accent) continue;
     const blockLevels = [
@@ -554,6 +559,14 @@ const accentFamilies = [
     [...css.matchAll(/\[data-accent="([a-z]+)"\]/g)].map((match) => match[1]),
   ),
 ];
+const surfacePalettes = [
+  "neutral",
+  ...new Set(
+    [...css.matchAll(/\[data-surface-palette="([a-z]+)"\]/g)].map(
+      (match) => match[1],
+    ),
+  ),
+];
 const ACCENT_PAIRS = [
   ["--text-dock-count", "--surface-dock-count"],
   ["--text-corner-count", "--surface-corner-count"],
@@ -585,22 +598,33 @@ const ACCENT_PAIRS = [
     surface,
   ]),
 ];
-for (const family of accentFamilies) {
+const paletteAccents = surfacePalettes.flatMap((palette) =>
+  accentFamilies.map((family) => ({ palette, family })),
+);
+for (const { palette, family } of paletteAccents) {
   for (const level of [BASELINE_LEVEL, ...LEVELS]) {
-    if (level !== BASELINE_LEVEL || family !== DEFAULT_ACCENT)
+    if (
+      palette !== "neutral" ||
+      level !== BASELINE_LEVEL ||
+      family !== DEFAULT_ACCENT
+    )
       for (const [mode, map] of Object.entries(
-        declarationsByMode(css, family, level),
+        declarationsByMode(css, family, level, palette),
       ))
-        audit(`${family}/${level}/${mode}`, map, false);
+        audit(
+          `${palette === "neutral" ? "" : `${palette}/`}${family}/${level}/${mode}`,
+          map,
+          false,
+        );
     for (const [mode, map] of Object.entries(
-      declarationsByMode(css, family, level),
+      declarationsByMode(css, family, level, palette),
     )) {
       for (const [textRole, surfaceRole] of ACCENT_PAIRS) {
         const text = resolve(map, textRole);
         const surface = resolve(map, surfaceRole);
         if (!text || !surface) {
           boundaryFailures.push(
-            `${family}/${level}/${mode}: unresolved accent pair ${textRole} on ${surfaceRole}`,
+            `${palette === "neutral" ? "" : `${palette}/`}${family}/${level}/${mode}: unresolved accent pair ${textRole} on ${surfaceRole}`,
           );
           continue;
         }
@@ -609,7 +633,7 @@ for (const family of accentFamilies) {
         const wcag = wcagRatio(text, surface);
         if (lc < target || wcag < 4.5)
           failures.push({
-            mode: `${family}/${level}/${mode}`,
+            mode: `${palette === "neutral" ? "" : `${palette}/`}${family}/${level}/${mode}`,
             textRole,
             text,
             surfaceRole,
@@ -635,7 +659,7 @@ for (const family of accentFamilies) {
           selection && surface ? wcagRatio(selection, surface) : null;
         if (ratio === null || ratio < 3)
           boundaryFailures.push(
-            `${family}/${level}/${mode}: ${selectionRole} on ${surfaceRole} — ${ratio === null ? "unresolved color" : `${ratio.toFixed(3)}:1`}, needs 3:1`,
+            `${palette === "neutral" ? "" : `${palette}/`}${family}/${level}/${mode}: ${selectionRole} on ${surfaceRole} — ${ratio === null ? "unresolved color" : `${ratio.toFixed(3)}:1`}, needs 3:1`,
           );
       }
       for (const surfaceRole of BOUNDARY_SURFACES) {
@@ -644,7 +668,7 @@ for (const family of accentFamilies) {
         const ratio = border && surface ? wcagRatio(border, surface) : null;
         if (ratio === null || ratio < 3)
           boundaryFailures.push(
-            `${family}/${level}/${mode}: --border-accent on ${surfaceRole} — ${ratio === null ? "unresolved color" : `${ratio.toFixed(3)}:1`}, needs 3:1`,
+            `${palette === "neutral" ? "" : `${palette}/`}${family}/${level}/${mode}: --border-accent on ${surfaceRole} — ${ratio === null ? "unresolved color" : `${ratio.toFixed(3)}:1`}, needs 3:1`,
           );
       }
       for (const baseRole of MESSAGE_ICON_ROLES) {
@@ -657,7 +681,7 @@ for (const family of accentFamilies) {
           const ratio = icon && surface ? wcagRatio(icon, surface) : null;
           if (ratio === null || ratio < 3)
             boundaryFailures.push(
-              `${family}/${level}/${mode}: ${role} on ${surfaceRole} — ${ratio === null ? "unresolved color" : `${ratio.toFixed(3)}:1`}, needs 3:1`,
+              `${palette === "neutral" ? "" : `${palette}/`}${family}/${level}/${mode}: ${role} on ${surfaceRole} — ${ratio === null ? "unresolved color" : `${ratio.toFixed(3)}:1`}, needs 3:1`,
             );
         }
       }
@@ -780,17 +804,17 @@ const GROUNDED = [
   ),
 ];
 const grayOnAccent = [];
-for (const family of accentFamilies)
+for (const { palette, family } of paletteAccents)
   for (const level of [BASELINE_LEVEL, ...LEVELS])
     for (const [mode, map] of Object.entries(
-      declarationsByMode(css, family, level),
+      declarationsByMode(css, family, level, palette),
     ))
       for (const [fgRole, groundRole] of GROUNDED) {
         const fg = resolve(map, fgRole);
         const ground = resolve(map, groundRole);
         if (fg && ground && isAccent(ground) && isGray(fg))
           grayOnAccent.push(
-            `${family}/${level}/${mode}: ${fgRole} ${fg} is gray on ${groundRole} ${ground}`,
+            `${palette === "neutral" ? "" : `${palette}/`}${family}/${level}/${mode}: ${fgRole} ${fg} is gray on ${groundRole} ${ground}`,
           );
       }
 if (grayOnAccent.length)
@@ -859,21 +883,24 @@ if (failures.length > 0) {
   console.error(
     "\nRaise the ramp step the role points at, or add a documented exception\nin scripts/check-contrast.mjs with a reason. See DESIGN.md § Contrast.\n",
   );
-  process.exit(1);
 }
 
-if (boundaryFailures.length > 0) process.exit(1);
-console.log(
-  "✓ Contrast: checked text and control/state boundaries in both modes; accepted exceptions are listed explicitly",
-);
-for (const [role, why] of EXCEPTIONS) {
-  console.log(`  (exception) ${role} — ${why.split(";")[0]}`);
-}
+// Let diagnostics drain when a palette matrix produces more than a pipe buffer.
+if (failures.length || boundaryFailures.length) {
+  process.exitCode = 1;
+} else {
+  console.log(
+    "✓ Contrast: checked text and control/state boundaries in both modes; accepted exceptions are listed explicitly",
+  );
+  for (const [role, why] of EXCEPTIONS) {
+    console.log(`  (exception) ${role} — ${why.split(";")[0]}`);
+  }
 
-const stale = [...EXCEPTIONS.keys()].filter(
-  (key) => key.includes(" on ") && !claimedExceptions.has(key),
-);
-if (stale.length > 0) {
-  console.log("\nℹ Pairing exceptions no longer needed — delete them:");
-  for (const key of stale) console.log(`  ${key}`);
+  const stale = [...EXCEPTIONS.keys()].filter(
+    (key) => key.includes(" on ") && !claimedExceptions.has(key),
+  );
+  if (stale.length > 0) {
+    console.log("\nℹ Pairing exceptions no longer needed — delete them:");
+    for (const key of stale) console.log(`  ${key}`);
+  }
 }

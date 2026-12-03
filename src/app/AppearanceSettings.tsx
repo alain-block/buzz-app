@@ -128,6 +128,8 @@ export function AppearanceSettings({
     fontError,
     accent,
     accentError,
+    palette,
+    paletteError,
     contrast,
     contrastError,
     density,
@@ -164,6 +166,30 @@ export function AppearanceSettings({
                     value === "dark"
                   )
                     appearance.setMode(value);
+                }}
+              />
+            }
+          />
+          <PreferenceRow
+            title="Surface palette"
+            subtitle="Neutral grays or warm sand and mineral tones. Accent color stays independent."
+            trailing={
+              <Select
+                variant="compact"
+                label="Surface palette"
+                value={palette}
+                groups={[
+                  {
+                    label: "Surface palette",
+                    options: [
+                      { value: "neutral", label: "Neutral" },
+                      { value: "desert", label: "Desert" },
+                    ],
+                  },
+                ]}
+                onValueChange={(value) => {
+                  if (value === "neutral" || value === "desert")
+                    appearance.setPalette(value);
                 }}
               />
             }
@@ -733,6 +759,16 @@ export function AppearanceSettings({
           >
             <Button size="sm" onClick={() => appearance.setDensity(density)}>
               Retry saving message density
+            </Button>
+          </ToastNotice>
+        )}
+        {active && paletteError && (
+          <ToastNotice
+            title="Surface palette wasn’t saved"
+            description={paletteError}
+          >
+            <Button size="sm" onClick={() => appearance.setPalette(palette)}>
+              Retry saving surface palette
             </Button>
           </ToastNotice>
         )}

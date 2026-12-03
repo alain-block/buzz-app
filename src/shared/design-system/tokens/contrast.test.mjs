@@ -86,6 +86,12 @@ describe("semantic contrast contract", () => {
       "on --surface-popover",
     ],
     [
+      "desert raised surface",
+      "--neutral-raised: #282d25;",
+      "--neutral-raised: #cdd1c4;",
+      "on --surface-popover",
+    ],
+    [
       "another surface role",
       "--surface-inset: var(--neutral-2);",
       "--surface-inset: var(--neutral-7);",

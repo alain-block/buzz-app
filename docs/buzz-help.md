@@ -146,6 +146,15 @@ if that desktop app is up and running.
 - **Phone.** **Settings → Mobile app** signs the phone in with the same account,
   or pairs it with a QR code.
 
+### Surface colors
+
+In **Settings → Appearance → Surface palette**, choose **Neutral** for the
+standard grays or **Desert** for warm sand in light mode and mineral tones in
+dark mode. This changes normal Buzz surfaces, including navigation, received
+message bubbles and the composer. **Mode**, **Accent color** and **Vibe level**
+stay independent; try the **Honey** accent for warm selections and sent bubbles.
+The palette is saved on this device. Choose Neutral to return to standard colors.
+
 ## Conversations
 
 - **Mentions.** Pick people and agents from the **@** picker so they're

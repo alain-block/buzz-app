@@ -6,6 +6,8 @@ import {
   type Appearance,
   type ColorModePreference,
   type MessageDensity,
+  type SurfacePalette,
+  SURFACE_PALETTES,
 } from "./service";
 
 /** Appearance as device settings, through the one live `appearance`. */
@@ -19,6 +21,15 @@ export function appearanceSettings(appearance: Appearance): DeviceSetting[] {
       schema: { type: "string", enum: ["system", "light", "dark"] },
       read: () => ({ value: now().preference, unsaved: now().error }),
       write: (value) => appearance.setMode(value as ColorModePreference),
+      live,
+    },
+    {
+      key: "appearance.palette",
+      description:
+        "Surface palette for the shell, sidebar, messages and controls. Accent color stays independent.",
+      schema: { type: "string", enum: SURFACE_PALETTES },
+      read: () => ({ value: now().palette, unsaved: now().paletteError }),
+      write: (value) => appearance.setPalette(value as SurfacePalette),
       live,
     },
     {

@@ -66,7 +66,8 @@ export function AppearancePreview({
         </div>
       </div>
       <figcaption className="sr-only">
-        Illustrated preview of your current mode, accent, contrast, and{" "}
+        Illustrated preview of your current mode, surface palette, accent,
+        contrast, and{" "}
         {density === "compact"
           ? "Compact flat-list messages use the full conversation width."
           : `Default bubble messages at ${messageWidth} width.`}

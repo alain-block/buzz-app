@@ -29,6 +29,7 @@ function resolvedPalette(
     /([^{}]+)\{([^{}]*)\}/g,
   )) {
     if (!selector.includes(":root") && !selector.includes(".dark")) continue;
+    if (selector.includes('data-surface-palette="')) continue;
     if (
       selector.includes('data-accent="') &&
       !selector.includes(`data-accent="${accent}"`)
@@ -171,7 +172,11 @@ it("a scoped dark surface rebinds glass roles inherited from a light app", () =>
   for (const [, selector = "", body = ""] of source.matchAll(
     /([^{}]+)\{([^{}]*)\}/g,
   )) {
-    if (!selector.includes(".dark")) continue;
+    if (
+      !selector.includes(".dark") ||
+      selector.includes('data-surface-palette="')
+    )
+      continue;
     for (const [, name = "", value = ""] of body.matchAll(
       /(--[\w-]+):\s*([^;]+);/g,
     ))

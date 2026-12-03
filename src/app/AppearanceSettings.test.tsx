@@ -78,6 +78,7 @@ it("hidden settings do not portal errors; returning retains both save recovery a
   act(() => {
     appearance.setMode("dark");
     appearance.setFontScale(1.2);
+    appearance.setPalette("desert");
   });
   const content = (active: boolean) => (
     <ToastProvider>
@@ -87,7 +88,7 @@ it("hidden settings do not portal errors; returning retains both save recovery a
   const view = render(content(false));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   view.rerender(content(true));
-  await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(2));
+  await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(3));
   view.rerender(content(false));
   await waitFor(() =>
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -101,11 +102,15 @@ it("hidden settings do not portal errors; returning retains both save recovery a
   fireEvent.click(
     screen.getByRole("button", { name: "Retry saving interface size" }),
   );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Retry saving surface palette" }),
+  );
   await waitFor(() =>
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
   );
   expect(localStorage.getItem("buzz-appearance.v1")).toBe("dark");
   expect(localStorage.getItem("buzz-font-scale.v1")).toBe("1.2");
+  expect(localStorage.getItem("buzz-surface-palette.v1")).toBe("desert");
   appearance.dispose();
 });
 
@@ -256,7 +261,7 @@ it("does not hand off Reset focus when the settings form unmounts", () => {
   appearance.dispose();
 });
 
-it("selects and saves color mode through the Mode dropdown", async () => {
+it("selects and saves mode and surface palette independently through their dropdowns", async () => {
   const appearance = createAppearance();
   const user = userEvent.setup();
   render(
@@ -279,6 +284,13 @@ it("selects and saves color mode through the Mode dropdown", async () => {
     expect(appearance.snapshot().preference).toBe(value);
     expect(localStorage.getItem("buzz-appearance.v1")).toBe(value);
   }
+  const choice = screen.getByRole("combobox", { name: "Surface palette" });
+  expect(choice).toHaveTextContent("Neutral");
+  await user.click(choice);
+  await user.click(await screen.findByRole("option", { name: "Desert" }));
+  expect(choice).toHaveTextContent("Desert");
+  expect(localStorage.getItem("buzz-surface-palette.v1")).toBe("desert");
+  expect(appearance.snapshot().preference).toBe("system");
   appearance.dispose();
 });
 

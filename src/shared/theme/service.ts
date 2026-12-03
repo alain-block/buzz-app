@@ -13,6 +13,12 @@ import {
 export type ColorMode = "light" | "dark";
 export type ColorModePreference = ColorMode | "system";
 export const APPEARANCE_KEY = "buzz-appearance.v1";
+/** Surface colors are independent of light/dark mode and the chosen accent. */
+export const SURFACE_PALETTES = ["neutral", "desert"] as const;
+export type SurfacePalette = (typeof SURFACE_PALETTES)[number];
+export const SURFACE_PALETTE_KEY = "buzz-surface-palette.v1";
+export const parseSurfacePalette = (value: unknown): SurfacePalette =>
+  value === "desert" ? "desert" : "neutral";
 export type MessageWidth = "narrow" | "wide";
 export const MESSAGE_WIDTH_KEY = "buzz-message-width.v1";
 export const parseMessageWidth = (value: unknown): MessageWidth =>
@@ -49,6 +55,8 @@ export interface AppearanceSnapshot {
   readonly messageWidthError: string | null;
   readonly fontScale: number;
   readonly fontError: string | null;
+  readonly palette: SurfacePalette;
+  readonly paletteError: string | null;
   readonly accent: Accent;
   readonly accentError: string | null;
   readonly contrast: Contrast;
@@ -76,6 +84,8 @@ export function createAppearance(
     messageWidthError: null,
     fontScale: 1,
     fontError: null,
+    palette: "neutral",
+    paletteError: null,
     accent: DEFAULT_ACCENT,
     accentError: null,
     contrast: "low",
@@ -93,6 +103,7 @@ export function createAppearance(
       root.dataset.colorMode &&
       (root.dataset.colorMode !== state.mode ||
         root.dataset.accent !== state.accent ||
+        root.dataset.surfacePalette !== state.palette ||
         root.dataset.colorLevel !==
           (state.contrast === "low" ? "touch" : state.contrast));
     // A stylesheet removal rebuilds WebKit's style resolver; an attribute only restyles.
@@ -100,6 +111,7 @@ export function createAppearance(
     if (guard) root.dataset.paletteChanging = "";
     root.dataset.colorMode = state.mode;
     root.dataset.accent = state.accent;
+    root.dataset.surfacePalette = state.palette;
     // Preserve the existing soft-bubble selector for Chillin’.
     root.dataset.colorLevel =
       state.contrast === "low" ? "touch" : state.contrast;
@@ -191,6 +203,24 @@ export function createAppearance(
     }
     notify();
   };
+  const restorePalette = () => {
+    try {
+      state = {
+        ...state,
+        palette: parseSurfacePalette(
+          host?.localStorage.getItem(SURFACE_PALETTE_KEY),
+        ),
+        paletteError: null,
+      };
+    } catch {
+      state = {
+        ...state,
+        paletteError:
+          "Surface palette could not be restored. Choose a palette to try saving it again.",
+      };
+    }
+    notify();
+  };
   const restoreAccent = () => {
     try {
       const saved = host?.localStorage.getItem(ACCENT_KEY);
@@ -250,6 +280,7 @@ export function createAppearance(
       event.key !== APPEARANCE_KEY &&
       event.key !== FONT_SCALE_KEY &&
       event.key !== MESSAGE_WIDTH_KEY &&
+      event.key !== SURFACE_PALETTE_KEY &&
       event.key !== ACCENT_KEY &&
       event.key !== CONTRAST_KEY &&
       event.key !== DENSITY_KEY &&
@@ -264,6 +295,8 @@ export function createAppearance(
       if (event.key === null || event.key === FONT_SCALE_KEY) restoreFont();
       if (event.key === null || event.key === MESSAGE_WIDTH_KEY)
         restoreMessageWidth();
+      if (event.key === null || event.key === SURFACE_PALETTE_KEY)
+        restorePalette();
       if (event.key === null || event.key === CONTRAST_KEY) restoreContrast();
       if (event.key === null || event.key === DENSITY_KEY) restoreDensity();
       if (
@@ -277,6 +310,8 @@ export function createAppearance(
       if (event.key === null || event.key === FONT_SCALE_KEY) restoreFont();
       if (event.key === null || event.key === MESSAGE_WIDTH_KEY)
         restoreMessageWidth();
+      if (event.key === null || event.key === SURFACE_PALETTE_KEY)
+        restorePalette();
       if (event.key === null || event.key === CONTRAST_KEY) restoreContrast();
       if (event.key === null || event.key === DENSITY_KEY) restoreDensity();
       if (
@@ -291,6 +326,7 @@ export function createAppearance(
   restoreFont();
   restoreMessageWidth();
   restoreAccent();
+  restorePalette();
   restoreContrast();
   restoreDensity();
   host?.addEventListener("storage", onStorage);
@@ -351,6 +387,19 @@ export function createAppearance(
           "This message width is active, but could not be saved on this device. Try again.";
       }
       state = { ...state, messageWidth, messageWidthError };
+      notify();
+    },
+    setPalette(value: SurfacePalette) {
+      if (disposed || !SURFACE_PALETTES.includes(value)) return;
+      let paletteError: string | null = null;
+      try {
+        if (!host) throw new Error("No browser storage");
+        host.localStorage.setItem(SURFACE_PALETTE_KEY, value);
+      } catch {
+        paletteError =
+          "This surface palette is active, but could not be saved on this device. Try again.";
+      }
+      state = { ...state, palette: value, paletteError };
       notify();
     },
     setAccent(value: Accent) {

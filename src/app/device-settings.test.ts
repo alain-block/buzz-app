@@ -23,6 +23,7 @@ it("offers appearance and the message and agent preferences, and nothing else", 
       .map(({ key, value, saved }) => ({ key, value, saved })),
   ).toEqual([
     { key: "appearance.mode", value: "system", saved: true },
+    { key: "appearance.palette", value: "neutral", saved: true },
     { key: "appearance.interface_size", value: 100, saved: true },
     { key: "appearance.accent", value: "citrus", saved: true },
     { key: "appearance.vibe", value: "low", saved: true },
@@ -63,21 +64,22 @@ it("changes appearance as its own controls do: live, saved and announced", () =>
     document.documentElement.style.getPropertyValue("--buzz-text-scale"),
   ).toBe("1.2");
   expect(set(settings, "appearance.accent", "cobalt").value).toBe("cobalt");
+  expect(set(settings, "appearance.palette", "desert").value).toBe("desert");
   expect(set(settings, "appearance.vibe", "high").value).toBe("high");
   expect(set(settings, "conversations.message_density", "compact").value).toBe(
     "compact",
   );
   expect(document.documentElement.dataset.messageDensity).toBe("compact");
-  expect(listener).toHaveBeenCalledTimes(5);
+  expect(listener).toHaveBeenCalledTimes(6);
   appearance.dispose();
   // Another window, or the next launch, reads what was saved.
   const next = createAppearance(window);
   expect(
     deviceSettings(next)
       .list()
-      .slice(0, 5)
+      .slice(0, 6)
       .map(({ value }) => value),
-  ).toEqual(["dark", 120, "cobalt", "high", "compact"]);
+  ).toEqual(["dark", "desert", 120, "cobalt", "high", "compact"]);
   next.dispose();
 });
 

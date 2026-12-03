@@ -4,6 +4,7 @@ import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import {
   APPEARANCE_KEY,
+  SURFACE_PALETTE_KEY,
   FONT_SCALE_KEY,
   MESSAGE_WIDTH_KEY,
   createAppearance,
@@ -113,6 +114,8 @@ it.each([
       messageWidthError: null,
       fontScale: 1,
       fontError: null,
+      palette: "neutral",
+      paletteError: null,
       accent: "citrus",
       accentError: null,
       contrast: "low",
@@ -175,8 +178,10 @@ it("denied reads do not crash either startup path; writes can fail visibly and r
     document: b.host.document,
   });
   expect(b.root.dataset.colorMode).toBe("light");
+  expect(b.root.dataset.surfacePalette).toBe("neutral");
   const app = createAppearance(b.host);
   expect(app.snapshot().error).toContain("could not be restored");
+  expect(app.snapshot().paletteError).toContain("could not be restored");
   b.storage.setItem.mockImplementationOnce(() => {
     throw new Error("full");
   });
@@ -564,4 +569,73 @@ it("keeps density active on storage failure, retries, and follows other windows"
   app.dispose();
   app.setDensity("compact");
   expect(b.root.dataset.messageDensity).toBe("default");
+});
+
+it.each([null, "neutral", "desert", "unknown"])(
+  "bootstrap and service restore surface palette %j without changing the accent or mode",
+  (stored) => {
+    const b = browser("dark");
+    if (stored !== null) b.values.set(SURFACE_PALETTE_KEY, stored);
+    b.values.set(ACCENT_KEY, "cobalt");
+    runInNewContext(readFileSync("public/appearance-init.js", "utf8"), {
+      localStorage: b.storage,
+      document: b.host.document,
+      matchMedia: b.host.matchMedia,
+    });
+    const palette = stored === "desert" ? "desert" : "neutral";
+    expect(b.root.dataset.surfacePalette).toBe(palette);
+    const app = createAppearance(b.host);
+    expect(app.snapshot()).toMatchObject({
+      palette,
+      paletteError: null,
+      accent: "cobalt",
+      mode: "dark",
+    });
+    expect(b.root.dataset.surfacePalette).toBe(palette);
+    expect(b.storage.setItem).not.toHaveBeenCalled();
+    app.dispose();
+  },
+);
+
+it("keeps a surface palette active on save failure, retries, syncs and resets without rewriting other preferences", () => {
+  const b = browser("dark");
+  b.values.set(ACCENT_KEY, "bee");
+  const app = createAppearance(b.host);
+  b.storage.setItem.mockImplementationOnce(() => {
+    throw new Error("full");
+  });
+  app.setPalette("desert");
+  expect(app.snapshot().paletteError).toContain("could not be saved");
+  expect(b.root.dataset.surfacePalette).toBe("desert");
+  expect(b.values.has(SURFACE_PALETTE_KEY)).toBe(false);
+  app.setPalette("desert");
+  expect(app.snapshot().paletteError).toBeNull();
+  expect(b.values.get(SURFACE_PALETTE_KEY)).toBe("desert");
+  app.dispose();
+  const next = createAppearance(b.host);
+  expect(next.snapshot()).toMatchObject({
+    palette: "desert",
+    mode: "dark",
+    accent: "bee",
+  });
+  b.values.set(SURFACE_PALETTE_KEY, "neutral");
+  b.change(SURFACE_PALETTE_KEY, {});
+  expect(next.snapshot().palette).toBe("desert");
+  b.change(SURFACE_PALETTE_KEY);
+  expect(next.snapshot().palette).toBe("neutral");
+  next.setPalette("desert");
+  b.values.delete(SURFACE_PALETTE_KEY);
+  b.change(null);
+  expect(next.snapshot()).toMatchObject({
+    palette: "neutral",
+    mode: "dark",
+    accent: "bee",
+  });
+  next.setPalette("unknown" as "desert");
+  expect(next.snapshot().palette).toBe("neutral");
+  next.dispose();
+  next.setPalette("desert");
+  expect(next.snapshot().palette).toBe("neutral");
+  expect(b.values.get(ACCENT_KEY)).toBe("bee");
+  expect(b.values.get(APPEARANCE_KEY)).toBe("dark");
 });

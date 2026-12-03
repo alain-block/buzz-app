@@ -1039,6 +1039,70 @@
   --texture-dots-color: color-mix(in srgb, var(--bg-app) 92%, white);
 }
 
+/* Optional surface palette. Only the neutral ladder changes: status, categorical
+   colors, the selected accent, shared control recipes and geometry stay intact.
+   Nested mode specimens use the same palette as their surrounding app. */
+:root[data-surface-palette="desert"],
+:where([data-surface-palette="desert"]) .light {
+  --neutral-standard-text: #171b16;
+  --neutral-navigation-text: #3e443a;
+  --neutral-navigation-unread: #252b21;
+  --neutral-navigation-quiet: #f7f3eb;
+  --neutral-1: #fffdf8;
+  --neutral-inset-subtle: #fcf9f2;
+  --neutral-2: #f9f5ec;
+  --neutral-quiet-hover: #f1ede4;
+  --neutral-3: #e7e3da;
+  --neutral-4: #dedad1;
+  --neutral-5: #cbc7be;
+  --neutral-6: #b2aea5;
+  --neutral-7: #959187;
+  --neutral-8: #807c72;
+  --neutral-9: #5e5c54;
+  --neutral-10: #505449;
+  --neutral-11: #191d17;
+  --neutral-action-pressed: #505449;
+  --neutral-12: #0c100b;
+  --bubble-neutral: #e9e4d8;
+  --bubble-received: #f2eee5;
+  --glass-1: #fffdf85c;
+  --glass-2: #fffdf885;
+  --glass-3: #fffdf89e;
+  --glass-4: #fffdf8c7;
+  --glass-5: #fffdf8e0;
+  --popover-glass-fill: rgb(255 253 248 / 90%);
+}
+
+:root[data-surface-palette="desert"][data-color-mode="dark"],
+:where([data-surface-palette="desert"]) .dark {
+  --neutral-navigation-quiet: #22271f;
+  --neutral-1: #0c100b;
+  --neutral-inset-subtle: #161b15;
+  --neutral-2: #11160f;
+  --neutral-3: #1b2019;
+  --neutral-4: #23281f;
+  --neutral-raised: #282d25;
+  --neutral-quiet-hover: #2e332a;
+  --neutral-5: #33382f;
+  --neutral-6: #41463c;
+  --neutral-7: #5b6055;
+  --neutral-8: #747568;
+  --neutral-9: #85897e;
+  --neutral-10: #abb0a2;
+  --neutral-11: #cdd1c4;
+  --neutral-action-pressed: #bec3b4;
+  --neutral-12: #fffdf6;
+  --bubble-neutral: #30362c;
+  --bubble-received: #2a3026;
+  --bubble-received-raised: #393f34;
+  --glass-1: #1b20195c;
+  --glass-2: #1b201985;
+  --glass-3: #1b2019a8;
+  --glass-4: #1b2019c7;
+  --glass-5: #1b2019e0;
+  --popover-glass-fill: rgb(40 45 37 / 90%);
+}
+
 /* Plugin artwork aliases: existing palette steps own values in each theme.
    Distinct solid-color family pairs preserve visible hue variation.
    No fixed-luminance or 35-degree hue-sweep guarantee remains. */
