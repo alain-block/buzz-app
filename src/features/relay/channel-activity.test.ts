@@ -90,14 +90,23 @@ it("never lets agents-audience coordination advance recency", async () => {
   activity.accept([message(agent, "alpha", "coordination", 90, quiet)]);
   expect(activity.last("alpha")).toBe(50);
 
-  const refresh = activity.refresh(["alpha", "fresh"]);
+  const empty = activity.refresh(["alpha", "empty"]);
+  await flush();
+  take(wire.pending).resolve([message(agent, "alpha", "visible", 50)]);
+  await empty;
+  activity.accept([message(agent, "empty", "coordination", 110, quiet)]);
+
+  const refresh = activity.refresh(["alpha", "empty", "fresh"]);
   await flush();
   take(wire.pending).resolve([
     message(agent, "alpha", "coordination", 95, quiet),
+    message(agent, "empty", "coordination", 110, quiet),
     message(agent, "fresh", "coordination", 70, quiet),
   ]);
   await refresh;
   expect(activity.last("alpha")).toBe(50);
+  expect(activity.known("empty")).toBe(true);
+  expect(activity.last("empty")).toBeUndefined();
   // With nothing known yet, the newest read event still places the channel.
   expect(activity.last("fresh")).toBe(70);
 });

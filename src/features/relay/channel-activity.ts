@@ -85,10 +85,12 @@ export function createChannelActivity(
           const started = atStart.get(id) ?? undefined;
           const result = refreshed.get(id);
           const changedDuringRead = displayed !== started;
+          // An agents-only read keeps any known value, including absence.
           if (
-            displayed !== undefined &&
-            (quiet.has(id) ||
-              (result !== undefined ? displayed > result : changedDuringRead))
+            quiet.has(id)
+              ? values.has(id)
+              : displayed !== undefined &&
+                (result !== undefined ? displayed > result : changedDuringRead)
           )
             continue;
           // Retain authoritative absence through later refreshes and failures.
