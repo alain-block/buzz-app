@@ -8,6 +8,7 @@ import {
   LightningIcon,
   RobotIcon,
   SendIcon,
+  StorefrontIcon,
 } from "../../shared/design-system/icons/index";
 import type { RegisteredPage } from "../../features/pages/service";
 
@@ -51,6 +52,7 @@ const bundledIcons = new Map<string, typeof BrowserIcon>([
   ["buzz.workflows/workflows", LightningIcon],
   ["buzz.relay-notes/notes", NoteIcon],
   ["buzz.docs/docs", NoteIcon],
+  ["buzz.community-marketplace/marketplace", StorefrontIcon],
 ]);
 /** Every primary app is a row in the Messages sidebar's Plugins card,
  * whatever placement it registered. Messages itself is the sidebar, so it

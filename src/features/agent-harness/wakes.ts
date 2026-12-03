@@ -40,7 +40,7 @@ export async function wake(
   if (!current()) return { ok: true };
   try {
     const result = await runOnce(`${trigger.type}/${id}`, () =>
-      wakePrompt(agent, trigger, current, "standalone"),
+      wakePrompt(agent, trigger, id, current, { standalone: true }),
     );
     if (!result.ok)
       console.warn(
@@ -54,17 +54,20 @@ export async function wake(
   }
 }
 
-/** The prompt for a wake as its watch or timer now is, or undefined when it
- * should no longer run. Standalone prompts also carry plugin instructions. */
+/** Builds the wake prompt, or returns undefined when the wake should no longer run.
+ * Standalone wakes include plugin instructions and the Attention review. */
 export async function wakePrompt(
   agent: AgentHandle,
   trigger: WakeTrigger,
+  id: string,
   stillCurrent: () => boolean,
-  mode: "addressed" | "turn-note" | "standalone" = "addressed",
+  {
+    standalone = false,
+    includeReview = standalone,
+  }: Readonly<{ standalone?: boolean; includeReview?: boolean }> = {},
 ) {
   const { attention } = agent;
   if (!stillCurrent()) return undefined;
-  const id = trigger.slug.replace(/^watch\//, "");
   const current = (await attention.show(trigger.slug)).object;
   const type =
     trigger.type === "timer"
@@ -118,13 +121,10 @@ export async function wakePrompt(
             });
   // Asked again: the attention can change while it is read.
   if (!stillCurrent()) return undefined;
-  if (mode === "turn-note") return text;
   return [
     text,
-    mode === "standalone"
-      ? pluginInstructions(agent.instructions?.())
-      : undefined,
-    ATTENTION_REVIEW,
+    standalone ? pluginInstructions(agent.instructions?.()) : undefined,
+    includeReview ? ATTENTION_REVIEW : undefined,
   ]
     .filter(Boolean)
     .join("\n\n");
