@@ -1402,6 +1402,13 @@ it.each([
     "[#garden](https://example.test/garden)",
     "#garden",
   ],
+  ["GFM strikethrough", "~~garden~~", "garden"],
+  ["strikethrough in code", "`~~garden~~`", "~~garden~~"],
+  [
+    "a link whose URL crosses the preview cutoff",
+    `[#garden](https://example.test/${"x".repeat(4090)})`,
+    "#garden",
+  ],
   ["a Markdown heading", "## garden", "garden"],
   ["an empty root message", "", "Thread · Alpha"],
   ["the existing 80-character truncation", "x".repeat(90), "x".repeat(80)],

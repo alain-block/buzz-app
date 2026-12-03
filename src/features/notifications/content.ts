@@ -102,6 +102,8 @@ type PreviewOptions = Readonly<{
   limit?: number;
 }>;
 
+export const PREVIEW_SOURCE_LIMIT = 4_096;
+
 /** Text that contains no CommonMark syntax, spoilers, or BOM that could alter
  * flattened plain text. Allows `:`, `@`, `www.`, single `|`, and mid-line `=`
  * (which only matter to GFM or message rendering, not CommonMark flattening). */
@@ -125,7 +127,9 @@ function cloneTextTree(node: TextNode): TextNode {
 export function plainText(content: string, options: PreviewOptions = {}) {
   const limit = options.limit ?? 200;
   // Cut the source on a whole code point, never between a surrogate pair.
-  const end = /[\uD800-\uDBFF]/.test(content.charAt(4095)) ? 4095 : 4096;
+  const end = /[\uD800-\uDBFF]/.test(content.charAt(PREVIEW_SOURCE_LIMIT - 1))
+    ? PREVIEW_SOURCE_LIMIT - 1
+    : PREVIEW_SOURCE_LIMIT;
   let bounded = content.slice(0, end);
   // Old flattened text cannot distinguish a real closing delimiter from
   // literal pipes inside the hidden text. Hide everything after its first

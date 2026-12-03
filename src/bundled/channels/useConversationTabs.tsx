@@ -13,7 +13,18 @@ import type { RelayData } from "../../features/relay/service";
 import type { RelaySession } from "../../features/relay/session";
 import type { ChannelSummary, Profile } from "../../features/relay/contracts";
 import type { ConversationExtensions } from "../../features/conversation/contracts";
-import { plainText } from "../../features/notifications/content";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmStrikethroughFromMarkdown } from "mdast-util-gfm-strikethrough";
+import { gfmStrikethrough } from "micromark-extension-gfm-strikethrough";
+import {
+  plainText,
+  PREVIEW_SOURCE_LIMIT,
+} from "../../features/notifications/content";
+import {
+  MAX_MARKDOWN_DEPTH,
+  MAX_MARKDOWN_LENGTH,
+  scanMarkdown,
+} from "../../features/relay/message-content";
 import {
   panelOpening,
   type PanelOpening,
@@ -60,6 +71,107 @@ import {
   type useChannelTabState,
 } from "./useChannelTabState";
 import tabStyles from "./ChannelTabs.module.css";
+
+type PositionedMarkdownNode = {
+  type: string;
+  position?: {
+    start: { offset?: number };
+    end: { offset?: number };
+  };
+  children?: PositionedMarkdownNode[];
+};
+
+function preserveLinkLabelsAcrossPreviewCutoff(content: string) {
+  const prefix = content.slice(0, PREVIEW_SOURCE_LIMIT);
+  if (content.length <= PREVIEW_SOURCE_LIMIT || !prefix.includes("]("))
+    return content;
+
+  const bounded = content.slice(0, MAX_MARKDOWN_LENGTH);
+  const scan = scanMarkdown(bounded);
+  if (scan.tooDeep) return content;
+
+  const replacements = scan.links.flatMap((link) => {
+    const start = link.position?.start.offset;
+    const end = link.position?.end.offset;
+    if (
+      start === undefined ||
+      end === undefined ||
+      start >= PREVIEW_SOURCE_LIMIT ||
+      end <= PREVIEW_SOURCE_LIMIT
+    )
+      return [];
+
+    const labelBounds = (link.children ?? [])
+      .map((child) => ({
+        start: child.position?.start.offset,
+        end: child.position?.end.offset,
+      }))
+      .filter(
+        (range): range is { start: number; end: number } =>
+          range.start !== undefined && range.end !== undefined,
+      );
+    const labelStart = labelBounds.length
+      ? Math.min(...labelBounds.map(({ start }) => start))
+      : start + 1;
+    const labelEnd = labelBounds.length
+      ? Math.max(...labelBounds.map(({ end }) => end))
+      : labelStart;
+    return labelStart >= start && labelEnd <= end
+      ? [{ start, end, labelStart, labelEnd }]
+      : [];
+  });
+
+  let result = content;
+  for (const { start, end, labelStart, labelEnd } of replacements.sort(
+    (left, right) => right.start - left.start,
+  ))
+    result =
+      result.slice(0, start) +
+      bounded.slice(labelStart, labelEnd) +
+      result.slice(end);
+  return result;
+}
+
+function stripStrikethroughDelimiters(content: string) {
+  const source = content.slice(0, PREVIEW_SOURCE_LIMIT);
+  if (!source.includes("~~")) return content;
+
+  const root = fromMarkdown(source, {
+    extensions: [gfmStrikethrough()],
+    mdastExtensions: [gfmStrikethroughFromMarkdown()],
+  }) as PositionedMarkdownNode;
+  const pending = [{ node: root, depth: 0 }];
+  const delimiters: Array<{ start: number; end: number }> = [];
+  while (pending.length) {
+    const current = pending.pop();
+    if (!current) continue;
+    const { node, depth } = current;
+    if (depth > MAX_MARKDOWN_DEPTH) return content;
+    if (node.type === "delete") {
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      if (start !== undefined && end !== undefined && end - start >= 4)
+        delimiters.push({ start, end: start + 2 }, { start: end - 2, end });
+    }
+    for (const child of node.children ?? [])
+      pending.push({ node: child, depth: depth + 1 });
+  }
+
+  let result = content;
+  for (const { start, end } of delimiters.sort(
+    (left, right) => right.start - left.start,
+  ))
+    result = result.slice(0, start) + result.slice(end);
+  return result;
+}
+
+function threadTabLabelText(content: string) {
+  return plainText(
+    stripStrikethroughDelimiters(
+      preserveLinkLabelsAcrossPreviewCutoff(content),
+    ),
+  ).slice(0, 80);
+}
 
 /** The content-tab families whose visits follow explicit dismissal. */
 export const historyPanel = (entry: PanelOpening) =>
@@ -824,7 +936,7 @@ export function useConversationTabs({
     const root = queries.channels
       .window(tab.channelId)
       .rows.find((row) => row.id === rootId);
-    const text = plainText(root?.content ?? "").slice(0, 80);
+    const text = threadTabLabelText(root?.content ?? "");
     return text || (name ? `Thread · ${name}` : "Thread");
   }
   // The current conversation's own threads are already in its channel.
