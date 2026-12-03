@@ -40,7 +40,7 @@ export async function wake(
   if (!current()) return { ok: true };
   try {
     const result = await runOnce(`${trigger.type}/${id}`, () =>
-      wakePrompt(agent, trigger, id, current, { standalone: true }),
+      wakePrompt(agent, trigger, id, current, "standalone"),
     );
     if (!result.ok)
       console.warn(
@@ -61,13 +61,7 @@ export async function wakePrompt(
   trigger: WakeTrigger,
   id: string,
   stillCurrent: () => boolean,
-  {
-    standalone = false,
-    conversationAddsAttention = false,
-  }: Readonly<{
-    standalone?: boolean;
-    conversationAddsAttention?: boolean;
-  }> = {},
+  mode: "addressed" | "turn-note" | "standalone" = "addressed",
 ) {
   const { attention } = agent;
   if (!stillCurrent()) return undefined;
@@ -124,10 +118,12 @@ export async function wakePrompt(
             });
   // Asked again: the attention can change while it is read.
   if (!stillCurrent()) return undefined;
-  if (!standalone && conversationAddsAttention) return text;
+  if (mode === "turn-note") return text;
   return [
     text,
-    standalone ? pluginInstructions(agent.instructions?.()) : undefined,
+    mode === "standalone"
+      ? pluginInstructions(agent.instructions?.())
+      : undefined,
     ATTENTION_REVIEW,
   ]
     .filter(Boolean)

@@ -25,15 +25,23 @@ const trigger = {
 
 describe("wakePrompt", () => {
   it("leaves plugin instructions and the Attention review to the conversation turn", async () => {
-    const anchored = await wakePrompt(agent, trigger, "daily", () => true, {
-      conversationAddsAttention: true,
-    });
+    const anchored = await wakePrompt(
+      agent,
+      trigger,
+      "daily",
+      () => true,
+      "turn-note",
+    );
     expect(anchored).toContain("Run daily");
     expect(anchored).not.toContain("<plugin-instructions");
     expect(anchored).not.toContain("<attention>");
-    const standalone = await wakePrompt(agent, trigger, "daily", () => true, {
-      standalone: true,
-    });
+    const standalone = await wakePrompt(
+      agent,
+      trigger,
+      "daily",
+      () => true,
+      "standalone",
+    );
     expect(standalone?.match(/<plugin-instructions /g)).toHaveLength(1);
     expect(standalone).toMatch(/<\/plugin-instructions>\n\n<attention>/);
   });
