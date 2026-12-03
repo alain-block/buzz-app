@@ -3939,7 +3939,6 @@ export class AgentRunners {
           const text = await wakePrompt(
             handle,
             trigger,
-            trigger.slug.replace(/^watch\//, ""),
             delivery.current,
             type.conversationAddsAttention ? "turn-note" : undefined,
           );

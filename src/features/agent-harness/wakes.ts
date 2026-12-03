@@ -40,7 +40,7 @@ export async function wake(
   if (!current()) return { ok: true };
   try {
     const result = await runOnce(`${trigger.type}/${id}`, () =>
-      wakePrompt(agent, trigger, id, current, "standalone"),
+      wakePrompt(agent, trigger, current, "standalone"),
     );
     if (!result.ok)
       console.warn(
@@ -59,12 +59,12 @@ export async function wake(
 export async function wakePrompt(
   agent: AgentHandle,
   trigger: WakeTrigger,
-  id: string,
   stillCurrent: () => boolean,
   mode: "addressed" | "turn-note" | "standalone" = "addressed",
 ) {
   const { attention } = agent;
   if (!stillCurrent()) return undefined;
+  const id = trigger.slug.replace(/^watch\//, "");
   const current = (await attention.show(trigger.slug)).object;
   const type =
     trigger.type === "timer"
